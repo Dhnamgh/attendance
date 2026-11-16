@@ -294,8 +294,24 @@ def calculate_distance(lat1, lon1, lat2, lon2):
     a = math.sin(dphi/2)**2 + math.cos(phi1)*math.cos(phi2)*math.sin(dlambda/2)**2
     return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
+import qrcode
+
+def generate_qr_image(url_text):
+    qr = qrcode.QRCode(
+        version=1,
+        error_correction=qrcode.constants.ERROR_CORRECT_H,
+        box_size=10,
+        border=2,
+    )
+    qr.add_data(url_text)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="black", back_color="white")
+    
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
 # ================= 3. ĐỊNH NGHĨA 4 TABS =================
-tabs = st.tabs(["Điểm danh", "Báo nghỉ phép", "Xem điểm", "Dashboard"])
+tabs = st.tabs(["Điểm danh", "Báo nghỉ phép", "Xem điểm", "Dashboard", "Create QR code"])
 
 if "early_leave_pending" not in st.session_state:
     st.session_state["early_leave_pending"] = False
@@ -931,3 +947,35 @@ with tabs[3]:
                 with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
                     mc_df.to_excel(writer, sheet_name='MinhChung', index=False)
                 st.download_button(label="XUẤT BÁO CÁO MINH CHỨNG (.XLSX)", data=buffer.getvalue(), file_name=f"Bao_Cao_Minh_Chung_{now_vn.strftime('%Y%m%d_%H%M')}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+# ----------------- TAB 5: CREATE QR CODE -----------------
+with tabs[4]:
+    st.subheader("📲 CREATE QR CODE")
+    
+    col_qr1, col_qr2 = st.columns([3, 2])
+    
+    with col_qr1:
+        qr_url_input = st.text_input(
+            "Nhập địa chỉ URL của tài liệu / thư mục cần tạo:", 
+            placeholder="https://...",
+            key="qr_url_input"
+        ).strip()
+        
+        btn_create_qr = st.button("Create", key="btn_create_qr", use_container_width=True)
+
+    with col_qr2:
+        if btn_create_qr:
+            if qr_url_input.startswith("http://") or qr_url_input.startswith("https://"):
+                st.session_state["generated_qr_bytes"] = generate_qr_image(qr_url_input)
+            else:
+                st.session_state["generated_qr_bytes"] = None
+                st.error("Vui lòng nhập đường dẫn URL hợp lệ (bắt đầu bằng http:// hoặc https://)")
+
+        if st.session_state.get("generated_qr_bytes"):
+            st.image(st.session_state["generated_qr_bytes"], width=250)
+            st.download_button(
+                label="Tải về (Download QR)",
+                data=st.session_state["generated_qr_bytes"],
+                file_name="QR_Code.png",
+                mime="image/png",
+                use_container_width=True
+            )
