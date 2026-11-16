@@ -6,3 +6,5 @@ msal
 plotly
 streamlit-js-eval
 firebase-admin
+qrcode[pil]
+Pillow
