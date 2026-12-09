@@ -1151,8 +1151,8 @@ def protect_pdf_for_buyer(pdf_bytes, buyer_info, user_password):
         w = float(page.mediabox.width)
         h = float(page.mediabox.height)
         wm_page = create_watermark_page(w, h, watermark_text)
-        page.merge_page(wm_page)
-        writer.add_page(page)
+        added_page = writer.add_page(page)
+        added_page.merge_page(wm_page)
 
     owner_pwd = secrets.token_hex(16)
     writer.encrypt(
