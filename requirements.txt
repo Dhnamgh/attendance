@@ -8,3 +8,5 @@ streamlit-js-eval
 firebase-admin
 qrcode[pil]
 Pillow
+pypdf
+reportlab
