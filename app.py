@@ -995,8 +995,11 @@ with tabs[5]:
     if "tab6_unlocked" not in st.session_state:
         st.session_state["tab6_unlocked"] = False
 
-    # Đọc mật khẩu quản trị trực tiếp từ Secrets của Streamlit Cloud
-    expected_admin_pwd = st.secrets.get("ADMIN_PASSWORD")
+  # Đọc mật khẩu quản trị trực tiếp từ Secrets của Streamlit Cloud
+    expected_admin_pwd = (
+        st.secrets.get("admin", {}).get("ADMIN_PASSWORD")
+        or st.secrets.get("ADMIN_PASSWORD")
+    )
 
     if not st.session_state["tab6_unlocked"]:
         if not expected_admin_pwd:
