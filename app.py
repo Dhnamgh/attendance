@@ -988,6 +988,173 @@ with tabs[4]:
                 mime="image/png",
                 use_container_width=True
             )
+
+# ----------------- HÀM HỖ TRỢ ONEDRIVE & ĐÓNG DẤU BẢN QUYỀN PDF -----------------
+def _get_graph_token_tab6():
+    # Ưu tiên dùng lại hàm lấy token sẵn có trong app nếu trùng tên
+    for fn_name in ["get_azure_token", "get_access_token", "get_onedrive_token"]:
+        if fn_name in globals() and callable(globals()[fn_name]):
+            return globals()[fn_name]()
+
+    # Tự lấy token qua msal từ Secrets (hỗ trợ cả cấp ngoài cùng lẫn nhóm [azure]/[onedrive])
+    sec = st.secrets.get("azure") or st.secrets.get("onedrive") or st.secrets
+    client_id = sec.get("CLIENT_ID") or sec.get("AZURE_CLIENT_ID")
+    client_secret = sec.get("CLIENT_SECRET") or sec.get("AZURE_CLIENT_SECRET")
+    tenant_id = sec.get("TENANT_ID") or sec.get("AZURE_TENANT_ID")
+
+    app_msal = msal.ConfidentialClientApplication(
+        client_id,
+        authority=f"https://login.microsoftonline.com/{tenant_id}",
+        client_credential=client_secret,
+    )
+    result = app_msal.acquire_token_for_client(scopes=["https://graph.microsoft.com/.default"])
+    return result["access_token"]
+
+def _get_onedrive_base_url():
+    sec = st.secrets.get("azure") or st.secrets.get("onedrive") or st.secrets
+    user_email = (
+        sec.get("ONEDRIVE_USER_EMAIL")
+        or sec.get("USER_EMAIL")
+        or st.secrets.get("ONEDRIVE_USER_EMAIL")
+        or st.secrets.get("USER_EMAIL")
+        or ""
+    )
+    if user_email:
+        return f"https://graph.microsoft.com/v1.0/users/{user_email}/drive"
+    return "https://graph.microsoft.com/v1.0/me/drive"
+
+@st.cache_data(ttl=300, show_spinner=False)
+def list_onedrive_pdfs(folder_path="TAILIEU_BAN"):
+    token = _get_graph_token_tab6()
+    headers = {"Authorization": f"Bearer {token}"}
+    base_url = _get_onedrive_base_url()
+    url = f"{base_url}/root:/{folder_path}:/children"
+
+    res = requests.get(url, headers=headers, timeout=15)
+    if res.status_code != 200:
+        return []
+
+    items = res.json().get("value", [])
+    pdf_files = []
+    for item in items:
+        name = item.get("name", "")
+        if name.lower().endswith(".pdf") and "file" in item:
+            pdf_files.append({
+                "name": name,
+                "id": item.get("id"),
+                "download_url": item.get("@microsoft.graph.downloadUrl", "")
+            })
+    return pdf_files
+
+def download_onedrive_pdf_bytes(file_info):
+    if file_info.get("download_url"):
+        res = requests.get(file_info["download_url"], timeout=30)
+        if res.status_code == 200:
+            return res.content
+
+    token = _get_graph_token_tab6()
+    headers = {"Authorization": f"Bearer {token}"}
+    base_url = _get_onedrive_base_url()
+    url = f"{base_url}/items/{file_info['id']}/content"
+
+    res = requests.get(url, headers=headers, timeout=30)
+    res.raise_for_status()
+    return res.content
+
+def register_vietnamese_font():
+    font_paths = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "C:\\Windows\\Fonts\\arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf"
+    ]
+    for path in font_paths:
+        if os.path.exists(path):
+            try:
+                pdfmetrics.registerFont(TTFont("CustomVNFont", path))
+                return "CustomVNFont"
+            except Exception:
+                pass
+    return "Helvetica"
+
+def create_watermark_page(width, height, watermark_text):
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(width, height))
+    font_name = register_vietnamese_font()
+
+    c.saveState()
+    c.setFont(font_name, 16)
+    c.setFillColor(Color(0.5, 0.5, 0.5, alpha=0.18))
+    c.translate(width / 2, height / 2)
+    c.rotate(35)
+    c.drawCentredString(0, 0, watermark_text)
+    c.restoreState()
+
+    c.saveState()
+    c.setFont(font_name, 9)
+    c.setFillColor(Color(0.3, 0.3, 0.3, alpha=0.65))
+    c.drawCentredString(width / 2, 18, watermark_text)
+    c.restoreState()
+
+    c.save()
+    buf.seek(0)
+    return PdfReader(buf).pages[0]
+
+def generate_random_6char_password():
+    alphabet = string.ascii_letters + string.digits
+    return ''.join(secrets.choice(alphabet) for _ in range(6))
+
+def protect_pdf_for_buyer(pdf_bytes, buyer_info, user_password):
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    writer = PdfWriter()
+    watermark_text = f"Tài liệu bản quyền cấp riêng cho: {buyer_info}"
+
+    for page in reader.pages:
+        w = float(page.mediabox.width)
+        h = float(page.mediabox.height)
+        wm_page = create_watermark_page(w, h, watermark_text)
+        page.merge_page(wm_page)
+        writer.add_page(page)
+
+    owner_pwd = secrets.token_hex(16)
+    writer.encrypt(
+        user_password=user_password,
+        owner_password=owner_pwd,
+        permissions_flag=0
+    )
+
+    out_buf = io.BytesIO()
+    writer.write(out_buf)
+    return out_buf.getvalue()
+
+def send_pdf_via_email(to_email, buyer_name, doc_title, pdf_bytes, pdf_filename, password):
+    sender_email = st.secrets.get("SENDER_EMAIL", "")
+    sender_app_pwd = st.secrets.get("SENDER_APP_PASSWORD", "")
+    if not sender_email or not sender_app_pwd:
+        return False, "Chưa cấu hình SENDER_EMAIL và SENDER_APP_PASSWORD trong Secrets."
+
+    msg = EmailMessage()
+    msg["Subject"] = f"[Tài liệu bản quyền] {doc_title}"
+    msg["From"] = sender_email
+    msg["To"] = to_email
+
+    body = (
+        f"Chào {buyer_name},\n\n"
+        f"Cảm ơn bạn đã đăng ký tài liệu: {doc_title}.\n"
+        f"Hệ thống gửi kèm bản PDF đã kích hoạt bản quyền cá nhân của bạn trong email này.\n\n"
+        f"- Mật khẩu mở file PDF: {password}\n"
+        f"- Lưu ý: Tài liệu được gắn thông tin bản quyền cá nhân trên từng trang, vui lòng không chia sẻ công khai.\n\n"
+        f"Trân trọng!"
+    )
+    msg.set_content(body)
+    msg.add_attachment(pdf_bytes, maintype="application", subtype="pdf", filename=pdf_filename)
+
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+            smtp.login(sender_email, sender_app_pwd)
+            smtp.send_message(msg)
+        return True, "Đã gửi email thành công!"
+    except Exception as e:
+        return False, f"Lỗi gửi email: {e}"
 # ----------------- TAB 6: CẤP BẢN QUYỀN & XUẤT FILE PDF -----------------
 with tabs[5]:
     if "tab6_unlocked" not in st.session_state:
