@@ -11,7 +11,16 @@ from streamlit_js_eval import get_geolocation
 import firebase_admin
 from firebase_admin import credentials, db
 import sys
-
+import os
+import secrets
+import string
+import smtplib
+from email.message import EmailMessage
+from pypdf import PdfReader, PdfWriter
+from reportlab.pdfgen import canvas
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.lib.colors import Color
 # ============================== 1. CẤU HÌNH GIAO DIỆN ==============================
 st.set_page_config(
     page_title="APP ĐIỂM DANH",
@@ -979,3 +988,98 @@ with tabs[4]:
                 mime="image/png",
                 use_container_width=True
             )
+# ----------------- TAB 6: CẤP BẢN QUYỀN & GỬI FILE PDF TỪ ONEDRIVE -----------------
+with tabs[5]:
+    st.subheader("🔐 CẤP BẢN QUYỀN & XUẤT FILE PDF BÁN HÀNG")
+    
+    # Khóa bảo vệ nội bộ bằng mật khẩu admin (tránh người ngoài tự ý xuất file)
+    admin_pwd_input = st.text_input("Nhập mật khẩu quản trị để mở khóa chức năng:", type="password", key="tab6_admin_pwd")
+    expected_admin_pwd = st.secrets.get("ADMIN_PASSWORD", "123456") # Đổi lại đúng key mật khẩu admin trong Secrets của bạn
+    
+    if admin_pwd_input != expected_admin_pwd:
+        st.info("Vui lòng nhập mật khẩu quản trị viên để sử dụng tính năng cấp bản quyền PDF.")
+    else:
+        col_top1, col_top2 = st.columns([4, 1])
+        with col_top1:
+            pdf_list = list_onedrive_pdfs("TAILIEU_BAN")
+            pdf_names = [f["name"] for f in pdf_list]
+            selected_pdf_name = st.selectbox(
+                "1. Chọn tài liệu PDF gốc từ OneDrive (thư mục TAILIEU_BAN):",
+                options=pdf_names if pdf_names else ["(Chưa tìm thấy file PDF trong thư mục TAILIEU_BAN)"]
+            )
+        with col_top2:
+            st.write("")
+            st.write("")
+            if st.button("🔄 Làm mới", use_container_width=True, help="Cập nhật lại danh sách file mới tải lên OneDrive"):
+                list_onedrive_pdfs.clear()
+                st.rerun()
+
+        col_b1, col_b2, col_b3 = st.columns(3)
+        with col_b1:
+            buyer_name = st.text_input("2. Họ tên người mua:", placeholder="Nguyễn Văn A").strip()
+        with col_b2:
+            buyer_phone = st.text_input("3. Số điện thoại:", placeholder="0901234567").strip()
+        with col_b3:
+            buyer_email = st.text_input("4. Email người mua:", placeholder="khachhang@gmail.com").strip()
+
+        pwd_mode = st.radio(
+            "5. Mật khẩu mở file PDF:",
+            ["Dùng chính Số điện thoại người mua (Khuyên dùng)", "Tạo ngẫu nhiên 6 ký tự"],
+            horizontal=True
+        )
+
+        col_btn1, col_btn2 = st.columns(2)
+        with col_btn1:
+            btn_generate_only = st.button("⚙️ TẠO FILE PDF ĐỂ TẢI VỀ", use_container_width=True)
+        with col_btn2:
+            btn_generate_and_email = st.button("📧 TẠO & GỬI THẲNG QUA EMAIL", type="primary", use_container_width=True)
+
+        if btn_generate_only or btn_generate_and_email:
+            if not pdf_names or selected_pdf_name not in pdf_names:
+                st.error("Chưa có file PDF hợp lệ trong thư mục OneDrive!")
+            elif not buyer_name or not buyer_phone:
+                st.error("Vui lòng nhập ít nhất Họ tên và Số điện thoại người mua!")
+            elif btn_generate_and_email and not buyer_email:
+                st.error("Vui lòng nhập Email người mua để hệ thống gửi mail!")
+            else:
+                with st.spinner("Đang tải file từ OneDrive, đóng dấu bản quyền và mã hóa..."):
+                    file_info = next(f for f in pdf_list if f["name"] == selected_pdf_name)
+                    raw_bytes = download_onedrive_pdf_bytes(file_info)
+                    
+                    contact_str = f"{buyer_phone} - {buyer_email}" if buyer_email else buyer_phone
+                    buyer_label = f"{buyer_name} ({contact_str})"
+                    chosen_pwd = buyer_phone if "Số điện thoại" in pwd_mode else generate_random_6char_password()
+                    
+                    protected_bytes = protect_pdf_for_buyer(raw_bytes, buyer_label, chosen_pwd)
+                    out_filename = f"{buyer_phone}_{selected_pdf_name}"
+                    
+                    st.session_state["ready_pdf_bytes"] = protected_bytes
+                    st.session_state["ready_pdf_name"] = out_filename
+                    st.session_state["ready_pdf_pwd"] = chosen_pwd
+                    st.session_state["ready_pdf_buyer"] = buyer_label
+                    
+                    if btn_generate_and_email:
+                        ok, msg = send_pdf_via_email(
+                            buyer_email, buyer_name, selected_pdf_name, protected_bytes, out_filename, chosen_pwd
+                        )
+                        if ok:
+                            st.success(msg)
+                        else:
+                            st.warning(f"Đã tạo xong file PDF nhưng chưa gửi được email: {msg}")
+
+        if st.session_state.get("ready_pdf_bytes"):
+            st.markdown("---")
+            st.success(f"Sẵn sàng bản quyền cho: **{st.session_state['ready_pdf_buyer']}**")
+            c_res1, c_res2 = st.columns([3, 2])
+            with c_res1:
+                st.text_input("Mật khẩu mở file PDF:", value=st.session_state["ready_pdf_pwd"], disabled=True)
+            with c_res2:
+                st.write("")
+                st.write("")
+                st.download_button(
+                    label="⬇️ TẢI FILE PDF ĐÃ ĐÓNG DẤU",
+                    data=st.session_state["ready_pdf_bytes"],
+                    file_name=st.session_state["ready_pdf_name"],
+                    mime="application/pdf",
+                    use_container_width=True
+                )
