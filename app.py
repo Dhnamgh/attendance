@@ -990,14 +990,37 @@ with tabs[4]:
             )
 # ----------------- TAB 6: CẤP BẢN QUYỀN & GỬI FILE PDF TỪ ONEDRIVE -----------------
 with tabs[5]:
-    st.subheader("🔐 CẤP BẢN QUYỀN & XUẤT FILE PDF")
-    
-    # Khóa bảo vệ nội bộ bằng mật khẩu admin (tránh người ngoài tự ý xuất file)
-    admin_pwd_input = st.text_input("Nhập mật khẩu quản trị để mở khóa chức năng:", type="password", key="tab6_admin_pwd")
-    expected_admin_pwd = st.secrets.get("ADMIN_PASSWORD", "123456") # Đổi lại đúng key mật khẩu admin trong Secrets của bạn
-    
-    if admin_pwd_input != expected_admin_pwd:
-        st.info("Vui lòng nhập mật khẩu quản trị viên để sử dụng tính năng cấp bản quyền PDF.")
+    st.subheader("🔐 CẤP BẢN QUYỀN & XUẤT FILE PDF BÁN HÀNG")
+
+    if "tab6_unlocked" not in st.session_state:
+        st.session_state["tab6_unlocked"] = False
+
+    # Đọc mật khẩu quản trị trực tiếp từ Secrets của Streamlit Cloud
+    expected_admin_pwd = st.secrets.get("ADMIN_PASSWORD")
+
+    if not st.session_state["tab6_unlocked"]:
+        if not expected_admin_pwd:
+            st.error("Chưa cấu hình khóa ADMIN_PASSWORD trong mục Secrets của Streamlit Cloud.")
+        else:
+            with st.form("form_unlock_tab6"):
+                col_p1, col_p2 = st.columns([4, 1])
+                with col_p1:
+                    admin_pwd_input = st.text_input(
+                        "Nhập mật khẩu quản trị để mở khóa chức năng:",
+                        type="password",
+                        placeholder="Nhập mật khẩu rồi nhấn Enter hoặc bấm Mở khóa..."
+                    )
+                with col_p2:
+                    st.write("")
+                    st.write("")
+                    btn_unlock = st.form_submit_button("🔓 Mở khóa", use_container_width=True)
+
+                if btn_unlock:
+                    if admin_pwd_input == expected_admin_pwd:
+                        st.session_state["tab6_unlocked"] = True
+                        st.rerun()
+                    else:
+                        st.error("Mật khẩu quản trị không đúng!")
     else:
         col_top1, col_top2 = st.columns([4, 1])
         with col_top1:
@@ -1045,19 +1068,19 @@ with tabs[5]:
                 with st.spinner("Đang tải file từ OneDrive, đóng dấu bản quyền và mã hóa..."):
                     file_info = next(f for f in pdf_list if f["name"] == selected_pdf_name)
                     raw_bytes = download_onedrive_pdf_bytes(file_info)
-                    
+
                     contact_str = f"{buyer_phone} - {buyer_email}" if buyer_email else buyer_phone
                     buyer_label = f"{buyer_name} ({contact_str})"
                     chosen_pwd = buyer_phone if "Số điện thoại" in pwd_mode else generate_random_6char_password()
-                    
+
                     protected_bytes = protect_pdf_for_buyer(raw_bytes, buyer_label, chosen_pwd)
                     out_filename = f"{buyer_phone}_{selected_pdf_name}"
-                    
+
                     st.session_state["ready_pdf_bytes"] = protected_bytes
                     st.session_state["ready_pdf_name"] = out_filename
                     st.session_state["ready_pdf_pwd"] = chosen_pwd
                     st.session_state["ready_pdf_buyer"] = buyer_label
-                    
+
                     if btn_generate_and_email:
                         ok, msg = send_pdf_via_email(
                             buyer_email, buyer_name, selected_pdf_name, protected_bytes, out_filename, chosen_pwd
