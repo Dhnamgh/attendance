@@ -1024,21 +1024,38 @@ def _get_graph_token_tab6():
     return result["access_token"]
 
 def _get_onedrive_base_url():
+    # 1. Tìm trực tiếp trong các biến đã khai báo sẵn ở phần đầu file app.py
+    for var_name, val in globals().items():
+        if isinstance(val, str):
+            if "graph.microsoft.com/v1.0/users/" in val:
+                return val.split("/drive")[0] + "/drive"
+            if "@" in val and any(k in var_name.lower() for k in ["user", "email", "onedrive", "owner", "target"]):
+                if "sender" not in var_name.lower():
+                    return f"https://graph.microsoft.com/v1.0/users/{val.strip()}/drive"
+
+    # 2. Tìm trong toàn bộ các mục của Secrets (bỏ qua mục [admin] và SENDER_EMAIL)
     user_email = _find_secret_value([
         "ONEDRIVE_USER_EMAIL", "USER_EMAIL", "TARGET_USER_EMAIL",
-        "ONEDRIVE_EMAIL", "EMAIL", "UPN", "USER_ID"
+        "ONEDRIVE_EMAIL", "MS_USER_EMAIL", "OWNER_EMAIL", "UPN", "USER_ID"
     ])
-    # Nếu chưa khớp tên biến, tự tìm địa chỉ email trong các nhóm cấu hình Microsoft/Azure
     if not user_email:
         for sec_name, sec_val in st.secrets.items():
-            if sec_name.lower() in ["azure", "onedrive", "microsoft", "msal", "graph"] and hasattr(sec_val, "items"):
+            if sec_name.lower() == "admin":
+                continue
+            if isinstance(sec_val, str) and "@" in sec_val and "sender" not in sec_name.lower():
+                user_email = sec_val.strip()
+                break
+            if hasattr(sec_val, "items"):
                 for k, v in sec_val.items():
                     if isinstance(v, str) and "@" in v and "sender" not in k.lower():
                         user_email = v.strip()
                         break
+            if user_email:
+                break
+
     if user_email:
         return f"https://graph.microsoft.com/v1.0/users/{user_email}/drive"
-    return "https://graph.microsoft.com/v1.0/me/drive"
+    raise RuntimeError("Không tìm thấy email tài khoản OneDrive trong app.py hoặc Secrets.")
 
 @st.cache_data(ttl=300, show_spinner=False)
 def list_onedrive_pdfs(folder_path="OGSM/TAILIEU_BAN"):
@@ -1218,12 +1235,12 @@ with tabs[5]:
 
             col_top1, col_top2 = st.columns([4, 1])
             with col_top1:
-                pdf_list = list_onedrive_pdfs("TAILIEU_BAN")
-                pdf_names = [f["name"] for f in pdf_list]
-                selected_pdf_name = st.selectbox(
-                    "1. Chọn tài liệu PDF gốc từ OneDrive (thư mục TAILIEU_BAN):",
-                    options=pdf_names if pdf_names else ["(Chưa tìm thấy file PDF trong thư mục TAILIEU_BAN)"]
-                )
+                pdf_list = list_onedrive_pdfs("OGSM/TAILIEU_BAN")
+            pdf_names = [f["name"] for f in pdf_list]
+            selected_pdf_name = st.selectbox(
+                "1. Chọn tài liệu PDF gốc từ OneDrive (thư mục OGSM/TAILIEU_BAN):",
+                options=pdf_names if pdf_names else ["(Chưa tìm thấy file PDF trong thư mục OGSM/TAILIEU_BAN)"]
+            )
             with col_top2:
                 st.write("")
                 st.write("")
