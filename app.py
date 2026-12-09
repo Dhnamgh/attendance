@@ -990,7 +990,7 @@ with tabs[4]:
             )
 # ----------------- TAB 6: CẤP BẢN QUYỀN & GỬI FILE PDF TỪ ONEDRIVE -----------------
 with tabs[5]:
-    st.subheader("🔐 CẤP BẢN QUYỀN & XUẤT FILE PDF BÁN HÀNG")
+    st.subheader("🔐 CẤP BẢN QUYỀN & XUẤT FILE PDF")
     
     # Khóa bảo vệ nội bộ bằng mật khẩu admin (tránh người ngoài tự ý xuất file)
     admin_pwd_input = st.text_input("Nhập mật khẩu quản trị để mở khóa chức năng:", type="password", key="tab6_admin_pwd")
