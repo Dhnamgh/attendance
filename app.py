@@ -319,8 +319,8 @@ def generate_qr_image(url_text):
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
-# ================= 3. ĐỊNH NGHĨA 4 TABS =================
-tabs = st.tabs(["Điểm danh", "Báo nghỉ phép", "Xem điểm", "Dashboard", "Create QR code"])
+# ================= 3. ĐỊNH NGHĨA 6 TABS =================
+tabs = st.tabs(["Điểm danh", "Báo nghỉ phép", "Xem điểm", "Dashboard", "Create QR code", "Bảo mật PDF"])
 
 if "early_leave_pending" not in st.session_state:
     st.session_state["early_leave_pending"] = False
