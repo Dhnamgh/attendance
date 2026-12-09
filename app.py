@@ -990,7 +990,7 @@ with tabs[4]:
             )
 # ----------------- TAB 6: CẤP BẢN QUYỀN & GỬI FILE PDF TỪ ONEDRIVE -----------------
 with tabs[5]:
-    st.subheader("🔐 CẤP BẢN QUYỀN & XUẤT FILE PDF BÁN HÀNG")
+    st.subheader("🔐 CẤP BẢN QUYỀN & XUẤT FILE PDF")
 
     if "tab6_unlocked" not in st.session_state:
         st.session_state["tab6_unlocked"] = False
