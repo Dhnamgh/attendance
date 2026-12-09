@@ -1120,17 +1120,10 @@ def create_watermark_page(width, height, watermark_text):
     c = canvas.Canvas(buf, pagesize=(width, height))
     font_name = register_vietnamese_font()
 
-    c.saveState()
-    c.setFont(font_name, 16)
-    c.setFillColor(Color(0.5, 0.5, 0.5, alpha=0.18))
-    c.translate(width / 2, height / 2)
-    c.rotate(35)
-    c.drawCentredString(0, 0, watermark_text)
-    c.restoreState()
-
+    # Chỉ in dòng bản quyền ở chân trang
     c.saveState()
     c.setFont(font_name, 9)
-    c.setFillColor(Color(0.3, 0.3, 0.3, alpha=0.65))
+    c.setFillColor(Color(0.3, 0.3, 0.3, alpha=0.7))
     c.drawCentredString(width / 2, 18, watermark_text)
     c.restoreState()
 
@@ -1285,7 +1278,7 @@ with tabs[5]:
                         chosen_pwd = buyer_phone if "Số điện thoại" in pwd_mode else generate_random_6char_password()
 
                         protected_bytes = protect_pdf_for_buyer(raw_bytes, buyer_label, chosen_pwd)
-                        out_filename = f"{buyer_phone}_{selected_pdf_name}"
+                        out_filename = f"BanQuyen_{selected_pdf_name}"
 
                         st.session_state["ready_pdf_bytes"] = protected_bytes
                         st.session_state["ready_pdf_name"] = out_filename
