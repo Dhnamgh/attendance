@@ -990,17 +990,28 @@ with tabs[4]:
             )
 
 # ----------------- HÀM HỖ TRỢ ONEDRIVE & ĐÓNG DẤU BẢN QUYỀN PDF -----------------
+def _find_secret_value(possible_keys):
+    possible_lower = [k.lower() for k in possible_keys]
+    # 1. Tìm ở cấp ngoài cùng của Secrets
+    for k, v in st.secrets.items():
+        if k.lower() in possible_lower and isinstance(v, str) and v.strip():
+            return v.strip()
+    # 2. Tìm bên trong các nhóm [azure], [onedrive], [microsoft], [msal]...
+    for section_name, section_val in st.secrets.items():
+        if hasattr(section_val, "items"):
+            for k, v in section_val.items():
+                if k.lower() in possible_lower and isinstance(v, str) and v.strip():
+                    return v.strip()
+    return ""
+
 def _get_graph_token_tab6():
-    # Ưu tiên dùng lại hàm lấy token sẵn có trong app nếu trùng tên
-    for fn_name in ["get_azure_token", "get_access_token", "get_onedrive_token"]:
+    for fn_name in ["get_azure_token", "get_access_token", "get_onedrive_token", "get_token"]:
         if fn_name in globals() and callable(globals()[fn_name]):
             return globals()[fn_name]()
 
-    # Tự lấy token qua msal từ Secrets (hỗ trợ cả cấp ngoài cùng lẫn nhóm [azure]/[onedrive])
-    sec = st.secrets.get("azure") or st.secrets.get("onedrive") or st.secrets
-    client_id = sec.get("CLIENT_ID") or sec.get("AZURE_CLIENT_ID")
-    client_secret = sec.get("CLIENT_SECRET") or sec.get("AZURE_CLIENT_SECRET")
-    tenant_id = sec.get("TENANT_ID") or sec.get("AZURE_TENANT_ID")
+    client_id = _find_secret_value(["CLIENT_ID", "AZURE_CLIENT_ID", "APP_ID"])
+    client_secret = _find_secret_value(["CLIENT_SECRET", "AZURE_CLIENT_SECRET", "SECRET_VALUE"])
+    tenant_id = _find_secret_value(["TENANT_ID", "AZURE_TENANT_ID"])
 
     app_msal = msal.ConfidentialClientApplication(
         client_id,
@@ -1008,43 +1019,54 @@ def _get_graph_token_tab6():
         client_credential=client_secret,
     )
     result = app_msal.acquire_token_for_client(scopes=["https://graph.microsoft.com/.default"])
+    if "access_token" not in result:
+        raise RuntimeError(f"Lỗi lấy token Microsoft: {result.get('error_description', result)}")
     return result["access_token"]
 
 def _get_onedrive_base_url():
-    sec = st.secrets.get("azure") or st.secrets.get("onedrive") or st.secrets
-    user_email = (
-        sec.get("ONEDRIVE_USER_EMAIL")
-        or sec.get("USER_EMAIL")
-        or st.secrets.get("ONEDRIVE_USER_EMAIL")
-        or st.secrets.get("USER_EMAIL")
-        or ""
-    )
+    user_email = _find_secret_value([
+        "ONEDRIVE_USER_EMAIL", "USER_EMAIL", "TARGET_USER_EMAIL",
+        "ONEDRIVE_EMAIL", "EMAIL", "UPN", "USER_ID"
+    ])
+    # Nếu chưa khớp tên biến, tự tìm địa chỉ email trong các nhóm cấu hình Microsoft/Azure
+    if not user_email:
+        for sec_name, sec_val in st.secrets.items():
+            if sec_name.lower() in ["azure", "onedrive", "microsoft", "msal", "graph"] and hasattr(sec_val, "items"):
+                for k, v in sec_val.items():
+                    if isinstance(v, str) and "@" in v and "sender" not in k.lower():
+                        user_email = v.strip()
+                        break
     if user_email:
         return f"https://graph.microsoft.com/v1.0/users/{user_email}/drive"
     return "https://graph.microsoft.com/v1.0/me/drive"
 
 @st.cache_data(ttl=300, show_spinner=False)
-def list_onedrive_pdfs(folder_path="TAILIEU_BAN"):
-    token = _get_graph_token_tab6()
-    headers = {"Authorization": f"Bearer {token}"}
-    base_url = _get_onedrive_base_url()
-    url = f"{base_url}/root:/{folder_path}:/children"
+def list_onedrive_pdfs(folder_path="OGSM/TAILIEU_BAN"):
+    try:
+        token = _get_graph_token_tab6()
+        headers = {"Authorization": f"Bearer {token}"}
+        base_url = _get_onedrive_base_url()
+        url = f"{base_url}/root:/{folder_path}:/children"
 
-    res = requests.get(url, headers=headers, timeout=15)
-    if res.status_code != 200:
+        res = requests.get(url, headers=headers, timeout=15)
+        if res.status_code != 200:
+            st.warning(f"Không đọc được thư mục `{folder_path}` (Mã {res.status_code}): {res.text[:250]}")
+            return []
+
+        items = res.json().get("value", [])
+        pdf_files = []
+        for item in items:
+            name = item.get("name", "")
+            if name.lower().endswith(".pdf") and "file" in item:
+                pdf_files.append({
+                    "name": name,
+                    "id": item.get("id"),
+                    "download_url": item.get("@microsoft.graph.downloadUrl", "")
+                })
+        return pdf_files
+    except Exception as e:
+        st.error(f"Lỗi kết nối OneDrive: {e}")
         return []
-
-    items = res.json().get("value", [])
-    pdf_files = []
-    for item in items:
-        name = item.get("name", "")
-        if name.lower().endswith(".pdf") and "file" in item:
-            pdf_files.append({
-                "name": name,
-                "id": item.get("id"),
-                "download_url": item.get("@microsoft.graph.downloadUrl", "")
-            })
-    return pdf_files
 
 def download_onedrive_pdf_bytes(file_info):
     if file_info.get("download_url"):
@@ -1127,8 +1149,8 @@ def protect_pdf_for_buyer(pdf_bytes, buyer_info, user_password):
     return out_buf.getvalue()
 
 def send_pdf_via_email(to_email, buyer_name, doc_title, pdf_bytes, pdf_filename, password):
-    sender_email = st.secrets.get("SENDER_EMAIL", "")
-    sender_app_pwd = st.secrets.get("SENDER_APP_PASSWORD", "")
+    sender_email = _find_secret_value(["SENDER_EMAIL"])
+    sender_app_pwd = _find_secret_value(["SENDER_APP_PASSWORD"])
     if not sender_email or not sender_app_pwd:
         return False, "Chưa cấu hình SENDER_EMAIL và SENDER_APP_PASSWORD trong Secrets."
 
