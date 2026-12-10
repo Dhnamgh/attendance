@@ -13,6 +13,7 @@ from firebase_admin import credentials, db
 import sys
 import os
 import secrets
+import unicodedata
 import string
 import smtplib
 from email.message import EmailMessage
@@ -1135,10 +1136,18 @@ def generate_random_6char_password():
     alphabet = string.ascii_letters + string.digits
     return ''.join(secrets.choice(alphabet) for _ in range(6))
 
+def _remove_vn_accents(text):
+    text = text.replace("đ", "d").replace("Đ", "D")
+    return "".join(
+        c for c in unicodedata.normalize("NFD", text)
+        if unicodedata.category(c) != "Mn"
+    )
+
 def protect_pdf_for_buyer(pdf_bytes, buyer_info, user_password):
     reader = PdfReader(io.BytesIO(pdf_bytes))
     writer = PdfWriter()
-    watermark_text = f"Tài liệu bản quyền cấp riêng cho: {buyer_info}"
+    clean_buyer_info = _remove_vn_accents(buyer_info)
+    watermark_text = f"Licensed exclusively to: {clean_buyer_info}"
 
     for page in reader.pages:
         w = float(page.mediabox.width)
