@@ -1199,118 +1199,11 @@ def send_pdf_via_email(to_email, buyer_name, doc_title, pdf_bytes, pdf_filename,
     except Exception as e:
         return False, f"Lỗi gửi email: {e}"
 
-def _parse_buyer_text(raw_text):
-    if not raw_text or not raw_text.strip():
-        return "", "", ""
-
-    text = raw_text.strip()
-
-    # 1. Lấy khóa Gemini API từ Secrets
-    gemini_key = (
-        st.secrets.get("gemini", {}).get("api_key")
-        or st.secrets.get("gemini", {}).get("GEMINI_API_KEY")
-        or st.secrets.get("GEMINI_API_KEY")
-        or st.secrets.get("GOOGLE_API_KEY")
-    )
-
-    if gemini_key:
-        prompt = (
-            "Trích xuất thông tin người nhận tài liệu từ tin nhắn sau và CHỈ trả về JSON đúng 3 khóa "
-            '{"name": "", "phone": "", "email": ""}.\n'
-            "Quy tắc:\n"
-            "- name: Họ và tên đầy đủ của người nhận (viết hoa chữ cái đầu mỗi từ, bỏ danh xưng BS/ThS/TS/anh/chị/em, bỏ toàn bộ lời chào, câu đùa hay địa chỉ). Nếu không có tên, để rỗng.\n"
-            "- phone: Số điện thoại Việt Nam chuẩn dạng 0xxxxxxxxx (bỏ dấu chấm/cách/gạch ngang, đổi +84 thành 0).\n"
-            "- email: Địa chỉ email hợp lệ (nếu có).\n\n"
-            f"Tin nhắn khách hàng:\n{text}"
-        )
-
-        # Tự động chọn endpoint phù hợp với loại khóa (Vertex Express AQ.* hoặc AI Studio AIza*)
-        if str(gemini_key).startswith("AQ."):
-            urls = [
-                f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent?key={gemini_key}",
-                f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key={gemini_key}",
-            ]
-        else:
-            urls = [
-                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={gemini_key}",
-                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key={gemini_key}",
-                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}",
-            ]
-
-        for url in urls:
-            try:
-                res = requests.post(
-                    url,
-                    json={
-                        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"}
-                    },
-                    timeout=10,
-                )
-                if res.status_code == 200:
-                    import json
-                    data = json.loads(res.json()["candidates"][0]["content"]["parts"][0]["text"])
-                    ai_name = str(data.get("name", "")).strip()
-                    ai_phone = re.sub(r"\D", "", str(data.get("phone", "")))
-                    if ai_phone.startswith("84") and len(ai_phone) >= 11:
-                        ai_phone = "0" + ai_phone[2:]
-                    ai_email = str(data.get("email", "")).strip()
-                    return ai_name, ai_phone, ai_email
-            except Exception:
-                continue
-
-    # 2. Dự phòng tối giản khi lỗi mạng/API (chỉ lấy SĐT và Email, tuyệt đối không đoán mò tên)
-    email_match = re.search(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
-    email = email_match.group(0).strip() if email_match else ""
-
-    phone_match = re.search(r"(?:\+?84|0)(?:[\s.\-]*\d){8,10}\b", text)
-    phone = ""
-    if phone_match:
-        digits = re.sub(r"\D", "", phone_match.group(0))
-        if digits.startswith("84") and len(digits) >= 11:
-            digits = "0" + digits[2:]
-        phone = digits
-
-    return "", phone, email
-
-    # 3. Tầng 2: Chỉ gọi Gemini Flash-Lite khi câu văn nói mơ hồ / không tách chắc chắn được tên
-    gemini_key = (
-        st.secrets.get("GEMINI_API_KEY")
-        or st.secrets.get("GOOGLE_API_KEY")
-        or st.secrets.get("gemini", {}).get("GEMINI_API_KEY")
-    )
-    if gemini_key:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key={gemini_key}"
-            prompt = (
-                "Trích xuất thông tin người nhận tài liệu từ tin nhắn sau và CHỈ trả về JSON đúng 3 khóa "
-                '{"name": "", "phone": "", "email": ""}. '
-                "Bỏ qua mọi lời chào, khen ngợi, câu đùa; viết hoa chữ cái đầu họ tên người Việt; "
-                "chuẩn hóa SĐT dạng 0xxxxxxxxx.\n\n"
-                f"Tin nhắn: {text}"
-            )
-            res = requests.post(
-                url,
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"}
-                },
-                timeout=8,
-            )
-            if res.status_code == 200:
-                import json
-                data = json.loads(res.json()["candidates"][0]["content"]["parts"][0]["text"])
-                ai_name = str(data.get("name", "")).strip()
-                ai_phone = re.sub(r"\D", "", str(data.get("phone", "")))
-                if ai_phone.startswith("84") and len(ai_phone) >= 11:
-                    ai_phone = "0" + ai_phone[2:]
-                ai_email = str(data.get("email", "")).strip()
-                return ai_name or name, ai_phone or phone, ai_email or email
-        except Exception:
-            pass
-
-    return name, phone, email
 # ----------------- TAB 6: CẤP BẢN QUYỀN & XUẤT FILE PDF -----------------
+import csv
+import json
+from datetime import datetime, timezone, timedelta
+
 def _get_vn_now():
     return datetime.now(timezone(timedelta(hours=7)))
 
@@ -1380,112 +1273,80 @@ def _parse_buyer_text(raw_text):
         return "", "", ""
 
     text = raw_text.strip()
+    ai_err_msg = ""
 
-    # 1. Trích xuất Email
+    # 1. Lấy khóa Gemini API từ Secrets
+    gemini_key = (
+        st.secrets.get("gemini", {}).get("api_key")
+        or st.secrets.get("gemini", {}).get("GEMINI_API_KEY")
+        or st.secrets.get("GEMINI_API_KEY")
+        or st.secrets.get("GOOGLE_API_KEY")
+    )
+
+    if not gemini_key:
+        ai_err_msg = "Chưa tìm thấy khóa API Gemini trong Secrets."
+    else:
+        prompt = (
+            "Trích xuất thông tin người nhận tài liệu từ tin nhắn sau và CHỈ trả về JSON đúng 3 khóa "
+            '{"name": "", "phone": "", "email": ""}.\n'
+            "Quy tắc:\n"
+            "- name: Họ và tên đầy đủ của người nhận (viết hoa chữ cái đầu mỗi từ, bỏ danh xưng BS/ThS/TS/anh/chị/em, bỏ toàn bộ lời chào, câu đùa hay địa chỉ). Nếu không có tên, để rỗng.\n"
+            "- phone: Số điện thoại Việt Nam chuẩn dạng 0xxxxxxxxx (bỏ dấu chấm/cách/gạch ngang, đổi +84 thành 0).\n"
+            "- email: Địa chỉ email hợp lệ (nếu có).\n\n"
+            f"Tin nhắn khách hàng:\n{text}"
+        )
+
+        if str(gemini_key).startswith("AQ."):
+            urls = [
+                f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent?key={gemini_key}",
+                f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key={gemini_key}",
+            ]
+        else:
+            urls = [
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={gemini_key}",
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key={gemini_key}",
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}",
+            ]
+
+        for url in urls:
+            try:
+                res = requests.post(
+                    url,
+                    json={
+                        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"}
+                    },
+                    timeout=10,
+                )
+                if res.status_code == 200:
+                    data = json.loads(res.json()["candidates"][0]["content"]["parts"][0]["text"])
+                    ai_name = str(data.get("name", "")).strip()
+                    ai_phone = re.sub(r"\D", "", str(data.get("phone", "")))
+                    if ai_phone.startswith("84") and len(ai_phone) >= 11:
+                        ai_phone = "0" + ai_phone[2:]
+                    ai_email = str(data.get("email", "")).strip()
+                    st.session_state["tab6_ai_status"] = "✅ Đã bóc tách bằng Gemini AI"
+                    return ai_name, ai_phone, ai_email
+                else:
+                    ai_err_msg = f"Lỗi API ({res.status_code}): {res.text[:120]}"
+            except Exception as e:
+                ai_err_msg = f"Lỗi kết nối AI: {e}"
+
+    st.session_state["tab6_ai_status"] = f"⚠️ Đang dùng chế độ dự phòng ({ai_err_msg})"
+
+    # 2. Dự phòng tối giản (chỉ tách SĐT và Email, tuyệt đối không đoán mò tên)
     email_match = re.search(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
     email = email_match.group(0).strip() if email_match else ""
-    if email:
-        text = text.replace(email, " , ")
 
-    # 2. Trích xuất Số điện thoại Việt Nam
-    phone_matches = list(re.finditer(r"(?:\+?84|0)(?:[\s.\-]*\d){8,10}\b", text))
+    phone_match = re.search(r"(?:\+?84|0)(?:[\s.\-]*\d){8,10}\b", text)
     phone = ""
-    if phone_matches:
-        chosen_match = phone_matches[0]
-        for m in phone_matches:
-            d = re.sub(r"\D", "", m.group(0))
-            if d.startswith("84") and len(d) >= 11:
-                d = "0" + d[2:]
-            if len(d) == 10 and d[:2] in ("03", "05", "07", "08", "09"):
-                chosen_match = m
-                break
-
-        raw_phone = chosen_match.group(0)
-        digits = re.sub(r"\D", "", raw_phone)
+    if phone_match:
+        digits = re.sub(r"\D", "", phone_match.group(0))
         if digits.startswith("84") and len(digits) >= 11:
             digits = "0" + digits[2:]
         phone = digits
 
-        for m in reversed(phone_matches):
-            text = text[:m.start()] + " , " + text[m.end():]
-
-    # 3. Trích xuất Họ tên
-    name = ""
-    # Ưu tiên 1: Có nhãn rõ ràng (Họ tên:, Tên:, Người nhận:...)
-    labeled_match = re.search(
-        r"(?im)^[\s\-•*+]*(?:họ\s*(?:và\s*)?tên|tên\s*(?:khách(?:\s*hàng)?|người\s*nhận|đầy\s*đủ)?|người\s*nhận)\s*[:\-–]\s*([^\n\r,;|]+)",
-        text,
-    )
-    if labeled_match:
-        cand = labeled_match.group(1).strip(" :;-–|/.\t\r\n")
-        if not re.search(r"\d", cand) and len(cand) >= 2:
-            name = re.sub(r"\s+", " ", cand)
-
-    # Ưu tiên 2: Mẫu câu tự giới thiệu trong văn nói ("em là ...", "mình tên là ...", "tôi là ...")
-    if not name:
-        intro_match = re.search(
-            r"(?i)\b(?:em|mình|tôi|anh|chị|tên(?:\s+của)?\s+(?:em|mình|tôi|anh|chị))\s+(?:tên\s+là|tên|là)\s+([a-zA-ZÀ-ỹ]+(?:\s+[a-zA-ZÀ-ỹ]+){1,4})(?=\s*(?:[,.;|\n\r\-]|$))",
-            text,
-        )
-        if intro_match:
-            cand = intro_match.group(1).strip()
-            cand = re.split(r"(?i)\b(?:sđt|sdt|đt|số|email|gmail|zalo|địa\s*chỉ)\b", cand)[0].strip()
-            words = cand.split()
-            if 2 <= len(words) <= 5 and not re.search(r"\d", cand):
-                cap_words = sum(1 for w in words if w[0].isupper())
-                formatted = cand.title() if cap_words == 0 else cand
-                name = re.sub(r"\s+", " ", formatted).strip()
-
-    # Ưu tiên 3: Tách cụm và chấm điểm
-    if not name:
-        cleaned = re.sub(
-            r"(?i)\b(cho\s+(?:em|mình|tôi|anh|chị)\s+(?:mua|đăng\s*ký|xin|nhận)\s*(?:sách|tài\s*liệu|ebook|file)?|thông\s*tin(?:\s*của\s*(?:em|mình|tôi|anh|chị))?\s*(?:là|gồm)?|em\s*gửi(?:\s*thông\s*tin)?|dạ|ạ|xin\s*chào|chào\s*(?:thầy|cô|anh|chị|ad|shop)|họ\s*(?:và\s*)?tên|tên|số\s*điện\s*thoại|điện\s*thoại|sđt|sdt|đt|phone|tel|e-?mail|gmail|địa\s*chỉ|address|zalo)\b\s*[:\-–]?",
-            " , ",
-            text,
-        )
-        cleaned = re.sub(r"(?m)^[\s\-•*+]+", "", cleaned)
-        candidates = [seg.strip(" :;-–|/.\t\r\n") for seg in re.split(r"[\n\r,;|/]+|\s+-\s+", cleaned)]
-
-        addr_pattern = re.compile(
-            r"(?i)^(?:số|ngõ|ngách|hẻm|đường|phố|phường|p\.|xã|thị\s*trấn|tt\.|quận|q\.|huyện|thị\s*xã|tx\.|thành\s*phố|tp\.?|tỉnh|khu\s*phố|kp\.|ấp|thôn|tổ|bệnh\s*viện|bv|trường|đại\s*học|đh|khoa)\b"
-        )
-        prefix_pattern = re.compile(
-            r"(?i)^(?:(?:em|anh|chị|mình|tôi)\s+là\s+|(?:em|anh|chị|mình|tôi|bạn|bs\.?|ths\.?|ts\.?|pgs\.?|gs\.?|ds\.?|đd\.?|cn\.?)\s+)"
-        )
-
-        best_score = -999
-        for raw_seg in candidates:
-            seg = prefix_pattern.sub("", raw_seg).strip(" :;-–|/.\t\r\n")
-            if len(seg) < 2 or re.search(r"\d", seg) or not re.search(r"[a-zA-ZÀ-ỹ]", seg):
-                continue
-            if addr_pattern.search(seg):
-                continue
-
-            words = seg.split()
-            if not (2 <= len(words) <= 6):
-                continue
-
-            score = 0
-            cap_words = sum(1 for w in words if w[0].isupper())
-            if cap_words == len(words):
-                score += 10
-            elif cap_words >= 2:
-                score += 5
-            elif cap_words == 0 and len(words) in (2, 3, 4):
-                score += 3
-
-            if 2 <= len(words) <= 4:
-                score += 4
-
-            if re.search(r"(?i)\b(của|là|em|anh|chị|mình|tôi|gửi|nhận|đăng\s*ký|mua|sách|tài\s*liệu|pdf|file|nhờ|giúp|với|nhé|nha)\b", seg):
-                score -= 12
-
-            if score > best_score:
-                best_score = score
-                formatted = seg.title() if cap_words == 0 else seg
-                name = re.sub(r"\s+", " ", formatted).strip()
-
-    return name, phone, email
+    return "", phone, email
 
 with tabs[5]:
     if "tab6_unlocked" not in st.session_state:
@@ -1526,7 +1387,7 @@ with tabs[5]:
                 st.markdown("""
                 * **Nguồn tài liệu:** Đặt file `.pdf` gốc trong thư mục `OGSM/TAILIEU_BAN` trên OneDrive và bấm **Làm mới**.
                 * **Cơ chế bảo vệ:** Tự động chèn dòng bản quyền cá nhân ở chân mỗi trang, khóa sao chép/chỉnh sửa và đặt mật khẩu mở file.
-                * **Dán nhanh thông tin:** Dán nguyên tin nhắn của khách vào ô **Dán nhanh** để hệ thống tự tách Họ tên, SĐT và Email.
+                * **Dán nhanh thông tin:** Dán nguyên tin nhắn của khách vào ô **Dán nhanh** để Gemini AI tự bóc tách Họ tên, SĐT và Email.
                 """)
 
             col_top1, col_top2 = st.columns([4, 1])
@@ -1545,9 +1406,13 @@ with tabs[5]:
                     st.rerun()
 
             def _on_quick_paste_change():
-                p_name, p_phone, p_email = _parse_buyer_text(st.session_state.get("tab6_quick_paste", ""))
-                if p_name:
-                    st.session_state["tab6_buyer_name"] = p_name
+                raw = st.session_state.get("tab6_quick_paste", "").strip()
+                if not raw or raw == st.session_state.get("tab6_last_parsed_raw"):
+                    return
+                st.session_state["tab6_last_parsed_raw"] = raw
+
+                p_name, p_phone, p_email = _parse_buyer_text(raw)
+                st.session_state["tab6_buyer_name"] = p_name
                 if p_phone:
                     st.session_state["tab6_buyer_phone"] = p_phone
                 if p_email:
@@ -1560,6 +1425,8 @@ with tabs[5]:
                 placeholder="Dán nguyên đoạn tin nhắn của khách vào đây rồi nhấn Ctrl+Enter hoặc chạm ra ngoài...",
                 on_change=_on_quick_paste_change,
             )
+            if st.session_state.get("tab6_ai_status"):
+                st.caption(st.session_state["tab6_ai_status"])
 
             col_b1, col_b2, col_b3 = st.columns(3)
             with col_b1:
