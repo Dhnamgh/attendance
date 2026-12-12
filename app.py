@@ -1205,13 +1205,10 @@ def _parse_buyer_text(raw_text):
 
     text = raw_text.strip()
 
-    # 1. Trích xuất Email
+    # 1. Trích xuất Email & SĐT bằng Regex (luôn chính xác 100%, 0 giây)
     email_match = re.search(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
     email = email_match.group(0).strip() if email_match else ""
-    if email:
-        text = text.replace(email, " , ")
 
-    # 2. Trích xuất Số điện thoại Việt Nam
     phone_matches = list(re.finditer(r"(?:\+?84|0)(?:[\s.\-]*\d){8,10}\b", text))
     phone = ""
     if phone_matches:
@@ -1227,66 +1224,81 @@ def _parse_buyer_text(raw_text):
         if digits.startswith("84") and len(digits) >= 11:
             digits = "0" + digits[2:]
         phone = digits
-        for m in reversed(phone_matches):
-            text = text[:m.start()] + " , " + text[m.end():]
 
-    # 3. Trích xuất Họ tên (100% nội bộ, không gọi API)
+    # 2. Tầng 1: Lọc nhanh cục bộ (0 giây, không tốn API) cho tin nhắn có cấu trúc rõ ràng
+    work_text = text
+    if email:
+        work_text = work_text.replace(email, " , ")
+    for m in reversed(phone_matches):
+        work_text = work_text[:m.start()] + " , " + work_text[m.end():]
+
     name = ""
-    # Ưu tiên 1: Có nhãn rõ ràng (Họ tên:, Tên:, Người nhận:...)
+    # Trường hợp A: Có nhãn rõ ràng (Họ tên:, Tên:, Người nhận:)
     labeled_match = re.search(
         r"(?im)^[\s\-•*+]*(?:họ\s*(?:và\s*)?tên|tên\s*(?:khách(?:\s*hàng)?|người\s*nhận|đầy\s*đủ)?|người\s*nhận)\s*[:\-–]\s*([^\n\r,;|]+)",
-        text,
+        work_text,
     )
     if labeled_match:
         cand = labeled_match.group(1).strip(" :;-–|/.\t\r\n")
-        if not re.search(r"\d", cand) and len(cand) >= 2:
+        if not re.search(r"\d", cand) and 2 <= len(cand.split()) <= 5:
             name = re.sub(r"\s+", " ", cand)
 
-    # Ưu tiên 2: Dò theo Họ người Việt phổ biến + 1 đến 3 chữ đệm/tên phía sau
+    # Trường hợp B: Các cụm tách biệt bằng xuống dòng hoặc dấu phân cách, viết hoa chữ cái đầu chuẩn tên người
     if not name:
-        vn_surnames = (
-            r"nguyễn|trần|lê|phạm|hoàng|huỳnh|phan|vũ|võ|đặng|bùi|đỗ|hồ|ngô|dương|lý|đào|"
-            r"đoàn|vương|trịnh|trương|đinh|lâm|phùng|mai|tô|hà|tăng|châu|tạ|quách|thái|lưu|"
-            r"lương|nghiêm|tống|cao|ninh|khương|khuất|nhâm|la|kiều|mạc|doãn|diệp|trầm|bạch|"
-            r"âu|từ|triệu|chu|hứa|thạch|danh|sơn|kim|nông|vi|bế|lục|ma|sầm|đồng|ung|tiêu"
-        )
         stop_words = {
             "em", "anh", "chị", "mình", "tôi", "bạn", "là", "có", "số", "điện", "thoại",
             "sđt", "sdt", "đt", "email", "gmail", "zalo", "mà", "không", "và", "với",
-            "ở", "tại", "địa", "chỉ", "nhận", "gửi", "mua", "sách", "tài", "liệu", "ạ", "nhé"
+            "ở", "tại", "địa", "chỉ", "nhận", "gửi", "mua", "sách", "tài", "liệu", "ạ", "nhé",
+            "chào", "đẹp", "trai", "dễ", "thương", "thông", "tin", "của", "tên", "họ"
         }
-        surname_pattern = re.compile(
-            rf"(?i)\b({vn_surnames})\s+([a-zA-ZÀ-ỹ]+(?:\s+[a-zA-ZÀ-ỹ]+){{1,3}})\b"
-        )
-        for m in surname_pattern.finditer(text):
-            raw_cand = f"{m.group(1)} {m.group(2)}"
-            words = raw_cand.split()
-            clean_words = [words[0]]
-            for w in words[1:]:
-                if w.lower() in stop_words:
-                    break
-                clean_words.append(w)
-            if 2 <= len(clean_words) <= 4:
-                cand = " ".join(clean_words)
-                cap_words = sum(1 for w in clean_words if w[0].isupper())
-                name = cand.title() if cap_words == 0 else cand
-                break
-
-    # Ưu tiên 3: Dự phòng nếu là họ hiếm hoặc tên nước ngoài
-    if not name:
-        cleaned = re.sub(
-            r"(?i)\b(chào\s+anh\s+đẹp\s+trai|cho\s+(?:em|mình|tôi|anh|chị)\s+(?:mua|đăng\s*ký|xin|nhận)\s*(?:sách|tài\s*liệu|ebook|file)?|thông\s*tin(?:\s*của\s*(?:em|mình|tôi|anh|chị))?\s*(?:là|gồm)?|em\s*gửi(?:\s*thông\s*tin)?|dạ|ạ|xin\s*chào|chào\s*(?:thầy|cô|anh|chị|ad|shop)|họ\s*(?:và\s*)?tên|tên|số\s*điện\s*thoại|điện\s*thoại|sđt|sdt|đt|phone|tel|e-?mail|gmail|địa\s*chỉ|address|zalo)\b\s*[:\-–]?",
-            " , ",
-            text,
-        )
-        candidates = [seg.strip(" :;-–|/.\t\r\n") for seg in re.split(r"[\n\r,;|/]+|\s+-\s+", cleaned)]
-        for seg in candidates:
+        segments = [s.strip(" :;-–|/.\t\r\n") for s in re.split(r"[\n\r,;|/]+|\s+-\s+", work_text)]
+        for seg in segments:
             words = seg.split()
-            if 2 <= len(words) <= 4 and not re.search(r"\d", seg) and re.search(r"[a-zA-ZÀ-ỹ]", seg):
-                if not re.search(r"(?i)\b(của|là|em|anh|chị|mình|tôi|gửi|nhận|mua|sách|đẹp\s*trai)\b", seg):
-                    cap_words = sum(1 for w in words if w[0].isupper())
-                    name = seg.title() if cap_words == 0 else seg
+            if 2 <= len(words) <= 4 and not re.search(r"\d", seg):
+                if all(w[0].isupper() and w.lower() not in stop_words for w in words):
+                    name = seg
                     break
+
+    # Nếu Tầng 1 đã tách đủ Họ tên, SĐT (và Email nếu trong tin có @), trả về ngay lập tức
+    has_at = "@" in text
+    if name and phone and (email or not has_at):
+        return name, phone, email
+
+    # 3. Tầng 2: Chỉ gọi Gemini Flash-Lite khi câu văn nói mơ hồ / không tách chắc chắn được tên
+    gemini_key = (
+        st.secrets.get("GEMINI_API_KEY")
+        or st.secrets.get("GOOGLE_API_KEY")
+        or st.secrets.get("gemini", {}).get("GEMINI_API_KEY")
+    )
+    if gemini_key:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key={gemini_key}"
+            prompt = (
+                "Trích xuất thông tin người nhận tài liệu từ tin nhắn sau và CHỈ trả về JSON đúng 3 khóa "
+                '{"name": "", "phone": "", "email": ""}. '
+                "Bỏ qua mọi lời chào, khen ngợi, câu đùa; viết hoa chữ cái đầu họ tên người Việt; "
+                "chuẩn hóa SĐT dạng 0xxxxxxxxx.\n\n"
+                f"Tin nhắn: {text}"
+            )
+            res = requests.post(
+                url,
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"}
+                },
+                timeout=8,
+            )
+            if res.status_code == 200:
+                import json
+                data = json.loads(res.json()["candidates"][0]["content"]["parts"][0]["text"])
+                ai_name = str(data.get("name", "")).strip()
+                ai_phone = re.sub(r"\D", "", str(data.get("phone", "")))
+                if ai_phone.startswith("84") and len(ai_phone) >= 11:
+                    ai_phone = "0" + ai_phone[2:]
+                ai_email = str(data.get("email", "")).strip()
+                return ai_name or name, ai_phone or phone, ai_email or email
+        except Exception:
+            pass
 
     return name, phone, email
 # ----------------- TAB 6: CẤP BẢN QUYỀN & XUẤT FILE PDF -----------------
