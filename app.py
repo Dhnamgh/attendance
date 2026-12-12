@@ -1205,7 +1205,7 @@ def _parse_buyer_text(raw_text):
 
     text = raw_text.strip()
 
-    # 1. Lấy khóa Gemini API từ Secrets (hỗ trợ cả [gemini] api_key)
+    # 1. Lấy khóa Gemini API từ Secrets
     gemini_key = (
         st.secrets.get("gemini", {}).get("api_key")
         or st.secrets.get("gemini", {}).get("GEMINI_API_KEY")
@@ -1214,25 +1214,38 @@ def _parse_buyer_text(raw_text):
     )
 
     if gemini_key:
-        for model_name in ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"):
+        prompt = (
+            "Trích xuất thông tin người nhận tài liệu từ tin nhắn sau và CHỈ trả về JSON đúng 3 khóa "
+            '{"name": "", "phone": "", "email": ""}.\n'
+            "Quy tắc:\n"
+            "- name: Họ và tên đầy đủ của người nhận (viết hoa chữ cái đầu mỗi từ, bỏ danh xưng BS/ThS/TS/anh/chị/em, bỏ toàn bộ lời chào, câu đùa hay địa chỉ). Nếu không có tên, để rỗng.\n"
+            "- phone: Số điện thoại Việt Nam chuẩn dạng 0xxxxxxxxx (bỏ dấu chấm/cách/gạch ngang, đổi +84 thành 0).\n"
+            "- email: Địa chỉ email hợp lệ (nếu có).\n\n"
+            f"Tin nhắn khách hàng:\n{text}"
+        )
+
+        # Tự động chọn endpoint phù hợp với loại khóa (Vertex Express AQ.* hoặc AI Studio AIza*)
+        if str(gemini_key).startswith("AQ."):
+            urls = [
+                f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent?key={gemini_key}",
+                f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key={gemini_key}",
+            ]
+        else:
+            urls = [
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={gemini_key}",
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key={gemini_key}",
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}",
+            ]
+
+        for url in urls:
             try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={gemini_key}"
-                prompt = (
-                    "Trích xuất thông tin người nhận tài liệu từ tin nhắn sau và CHỈ trả về JSON đúng 3 khóa "
-                    '{"name": "", "phone": "", "email": ""}.\n'
-                    "Quy tắc:\n"
-                    "- name: Họ và tên đầy đủ của người nhận (viết hoa chữ cái đầu mỗi từ, bỏ danh xưng BS/ThS/TS/anh/chị/em, bỏ toàn bộ lời chào, câu đùa hay địa chỉ). Nếu không có tên, để rỗng.\n"
-                    "- phone: Số điện thoại Việt Nam chuẩn dạng 0xxxxxxxxx (bỏ dấu chấm/cách/gạch ngang, đổi +84 thành 0).\n"
-                    "- email: Địa chỉ email hợp lệ (nếu có).\n\n"
-                    f"Tin nhắn khách hàng:\n{text}"
-                )
                 res = requests.post(
                     url,
                     json={
-                        "contents": [{"parts": [{"text": prompt}]}],
+                        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                         "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"}
                     },
-                    timeout=8,
+                    timeout=10,
                 )
                 if res.status_code == 200:
                     import json
@@ -1246,7 +1259,7 @@ def _parse_buyer_text(raw_text):
             except Exception:
                 continue
 
-    # 2. Dự phòng tối giản khi mất mạng / lỗi API (chỉ tách SĐT và Email)
+    # 2. Dự phòng tối giản khi lỗi mạng/API (chỉ lấy SĐT và Email, tuyệt đối không đoán mò tên)
     email_match = re.search(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
     email = email_match.group(0).strip() if email_match else ""
 
