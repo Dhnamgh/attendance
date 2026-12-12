@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import re
+import csv
 from datetime import datetime, timedelta, timezone
 import math
 import io
@@ -1300,6 +1301,67 @@ def _parse_buyer_text(raw_text):
 
     return name, phone, email
 # ----------------- TAB 6: CẤP BẢN QUYỀN & XUẤT FILE PDF -----------------
+import csv
+from datetime import datetime, timezone, timedelta
+
+def _get_vn_now():
+    return datetime.now(timezone(timedelta(hours=7)))
+
+def append_license_log_onedrive(doc_title, buyer_name, buyer_phone, buyer_email, action_type, folder_path="OGSM/TAILIEU_BAN"):
+    log_filename = "log_cap_ban_quyen.csv"
+    token = _get_graph_token_tab6()
+    headers = {"Authorization": f"Bearer {token}"}
+    base_url = _get_onedrive_base_url()
+    file_url = f"{base_url}/root:/{folder_path}/{log_filename}:/content"
+
+    existing_text = ""
+    res_get = requests.get(file_url, headers=headers, timeout=15)
+    if res_get.status_code == 200:
+        existing_text = res_get.content.decode("utf-8-sig")
+
+    now_vn = _get_vn_now()
+    out_buf = io.StringIO()
+    writer = csv.writer(out_buf)
+    if not existing_text.strip():
+        writer.writerow(["Thoi_gian", "Thang", "Tieu_de", "Ho_ten", "SDT", "Email", "Hinh_thuc"])
+
+    writer.writerow([
+        now_vn.strftime("%Y-%m-%d %H:%M:%S"),
+        now_vn.strftime("%Y-%m"),
+        doc_title,
+        buyer_name,
+        buyer_phone,
+        buyer_email,
+        action_type
+    ])
+
+    new_content = (existing_text.rstrip("\r\n") + "\n" + out_buf.getvalue().strip("\r\n") + "\n").lstrip("\n")
+    put_headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "text/csv; charset=utf-8"
+    }
+    res_put = requests.put(file_url, headers=put_headers, data=new_content.encode("utf-8-sig"), timeout=15)
+    res_put.raise_for_status()
+
+@st.cache_data(ttl=120, show_spinner=False)
+def read_license_logs_onedrive(folder_path="OGSM/TAILIEU_BAN"):
+    try:
+        log_filename = "log_cap_ban_quyen.csv"
+        token = _get_graph_token_tab6()
+        headers = {"Authorization": f"Bearer {token}"}
+        base_url = _get_onedrive_base_url()
+        file_url = f"{base_url}/root:/{folder_path}/{log_filename}:/content"
+
+        res = requests.get(file_url, headers=headers, timeout=15)
+        if res.status_code != 200:
+            return []
+
+        text = res.content.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(text))
+        return list(reader)
+    except Exception:
+        return []
+
 def _parse_buyer_text(raw_text):
     if not raw_text or not raw_text.strip():
         return "", "", ""
@@ -1310,22 +1372,32 @@ def _parse_buyer_text(raw_text):
     email_match = re.search(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
     email = email_match.group(0).strip() if email_match else ""
     if email:
-        text = text.replace(email, " ")
+        text = text.replace(email, " , ")
 
-    # 2. Trích xuất Số điện thoại Việt Nam (09x, +84, có dấu chấm/gạch/cách)
-    phone_match = re.search(r"(?:\+?84|0)(?:[\s.\-]*\d){8,10}\b", text)
+    # 2. Trích xuất Số điện thoại Việt Nam
+    phone_matches = list(re.finditer(r"(?:\+?84|0)(?:[\s.\-]*\d){8,10}\b", text))
     phone = ""
-    if phone_match:
-        raw_phone = phone_match.group(0)
-        text = text.replace(raw_phone, " ")
+    if phone_matches:
+        chosen_match = phone_matches[0]
+        for m in phone_matches:
+            d = re.sub(r"\D", "", m.group(0))
+            if d.startswith("84") and len(d) >= 11:
+                d = "0" + d[2:]
+            if len(d) == 10 and d[:2] in ("03", "05", "07", "08", "09"):
+                chosen_match = m
+                break
+
+        raw_phone = chosen_match.group(0)
         digits = re.sub(r"\D", "", raw_phone)
         if digits.startswith("84") and len(digits) >= 11:
             digits = "0" + digits[2:]
         phone = digits
 
+        for m in reversed(phone_matches):
+            text = text[:m.start()] + " , " + text[m.end():]
+
     # 3. Trích xuất Họ tên
     name = ""
-    # Ưu tiên 1: Tìm dòng có nhãn rõ ràng (Họ tên:, Tên:, Người nhận:...)
     labeled_match = re.search(
         r"(?im)^[\s\-•*+]*(?:họ\s*(?:và\s*)?tên|tên\s*(?:khách(?:\s*hàng)?|người\s*nhận|đầy\s*đủ)?|người\s*nhận)\s*[:\-–]\s*([^\n\r,;|]+)",
         text,
@@ -1335,24 +1407,25 @@ def _parse_buyer_text(raw_text):
         if not re.search(r"\d", cand) and len(cand) >= 2:
             name = re.sub(r"\s+", " ", cand)
 
-    # Ưu tiên 2: Chấm điểm từng cụm từ sau khi loại bỏ câu chào và địa chỉ
     if not name:
         cleaned = re.sub(
-            r"(?i)\b(thông\s*tin(?:\s*của\s*(?:em|mình|tôi|anh|chị))?\s*(?:là|gồm)?|em\s*gửi(?:\s*thông\s*tin)?|dạ|ạ|xin\s*chào|chào\s*(?:thầy|cô|anh|chị|ad|shop)|họ\s*(?:và\s*)?tên|tên|số\s*điện\s*thoại|điện\s*thoại|sđt|sdt|đt|phone|tel|e-?mail|gmail|địa\s*chỉ|address)\b\s*[:\-–]?",
-            " ",
+            r"(?i)\b(thông\s*tin(?:\s*của\s*(?:em|mình|tôi|anh|chị))?\s*(?:là|gồm)?|em\s*gửi(?:\s*thông\s*tin)?|dạ|ạ|xin\s*chào|chào\s*(?:thầy|cô|anh|chị|ad|shop)|họ\s*(?:và\s*)?tên|tên|số\s*điện\s*thoại|điện\s*thoại|sđt|sdt|đt|phone|tel|e-?mail|gmail|địa\s*chỉ|address|zalo)\b\s*[:\-–]?",
+            " , ",
             text,
         )
-        # Bỏ đầu dòng gạch đầu dòng (- , • , * , + )
         cleaned = re.sub(r"(?m)^[\s\-•*+]+", "", cleaned)
         candidates = [seg.strip(" :;-–|/.\t\r\n") for seg in re.split(r"[\n\r,;|/]+|\s+-\s+", cleaned)]
 
-        # Từ khóa nhận diện địa chỉ hành chính để tránh lấy nhầm
         addr_pattern = re.compile(
-            r"(?i)^(?:số|ngõ|ngách|hẻm|đường|phố|phường|p\.|xã|thị\s*trấn|tt\.|quận|q\.|huyện|thị\s*xã|tx\.|thành\s*phố|tp\.?|tỉnh|khu\s*phố|kp\.|ấp|thôn|tổ)\b"
+            r"(?i)^(?:số|ngõ|ngách|hẻm|đường|phố|phường|p\.|xã|thị\s*trấn|tt\.|quận|q\.|huyện|thị\s*xã|tx\.|thành\s*phố|tp\.?|tỉnh|khu\s*phố|kp\.|ấp|thôn|tổ|bệnh\s*viện|bv|trường|đại\s*học|đh|khoa)\b"
+        )
+        prefix_pattern = re.compile(
+            r"(?i)^(?:em|anh|chị|mình|tôi|bạn|bs\.?|ths\.?|ts\.?|pgs\.?|gs\.?|ds\.?|đd\.?|cn\.?)\s+"
         )
 
         best_score = -999
-        for seg in candidates:
+        for raw_seg in candidates:
+            seg = prefix_pattern.sub("", raw_seg).strip(" :;-–|/.\t\r\n")
             if len(seg) < 2 or re.search(r"\d", seg) or not re.search(r"[a-zA-ZÀ-ỹ]", seg):
                 continue
             if addr_pattern.search(seg):
@@ -1363,24 +1436,24 @@ def _parse_buyer_text(raw_text):
                 continue
 
             score = 0
-            # Cộng điểm cao nếu các từ đều viết hoa chữ cái đầu (đặc trưng họ tên người Việt)
             cap_words = sum(1 for w in words if w[0].isupper())
             if cap_words == len(words):
                 score += 10
             elif cap_words >= 2:
                 score += 5
+            elif cap_words == 0 and len(words) in (2, 3, 4):
+                score += 3
 
-            # Độ dài phổ biến của họ tên Việt Nam (2 đến 4 từ)
             if 2 <= len(words) <= 4:
                 score += 4
 
-            # Trừ điểm nếu chứa đại từ/từ nối câu giao tiếp
-            if re.search(r"(?i)\b(của|là|em|anh|chị|mình|tôi|gửi|nhận|đăng\s*ký|mua|sách|tài\s*liệu|pdf|file)\b", seg):
-                score -= 10
+            if re.search(r"(?i)\b(của|là|em|anh|chị|mình|tôi|gửi|nhận|đăng\s*ký|mua|sách|tài\s*liệu|pdf|file|nhờ|giúp|với|nhé|nha)\b", seg):
+                score -= 12
 
             if score > best_score:
                 best_score = score
-                name = re.sub(r"\s+", " ", seg).strip()
+                formatted = seg.title() if cap_words == 0 else seg
+                name = re.sub(r"\s+", " ", formatted).strip()
 
     return name, phone, email
 
@@ -1388,7 +1461,6 @@ with tabs[5]:
     if "tab6_unlocked" not in st.session_state:
         st.session_state["tab6_unlocked"] = False
 
-    # Đọc mật khẩu quản trị trực tiếp từ Secrets của Streamlit Cloud
     expected_admin_pwd = (
         st.secrets.get("admin", {}).get("ADMIN_PASSWORD")
         or st.secrets.get("ADMIN_PASSWORD")
@@ -1502,6 +1574,15 @@ with tabs[5]:
                         st.session_state["ready_pdf_name"] = out_filename
                         st.session_state["ready_pdf_buyer"] = buyer_label
 
+                        action_label = "Gửi Email" if btn_generate_and_email else "Tải về"
+                        try:
+                            append_license_log_onedrive(
+                                selected_pdf_name, buyer_name, buyer_phone, buyer_email, action_label
+                            )
+                            read_license_logs_onedrive.clear()
+                        except Exception as log_err:
+                            st.warning(f"Đã xuất PDF nhưng chưa ghi được nhật ký thống kê: {log_err}")
+
                         if btn_generate_and_email:
                             ok, msg = send_pdf_via_email(
                                 buyer_email, buyer_name, selected_pdf_name, protected_bytes, out_filename, chosen_pwd
@@ -1521,3 +1602,42 @@ with tabs[5]:
                     mime="application/pdf",
                     use_container_width=True
                 )
+
+            st.markdown("---")
+            with st.expander("📊 Thống kê số lượng bản quyền đã xuất theo tháng & tiêu đề", expanded=False):
+                col_stat_btn, _ = st.columns([1.2, 3.8])
+                with col_stat_btn:
+                    if st.button("🔄 Cập nhật số liệu", key="btn_refresh_log_tab6", use_container_width=True):
+                        read_license_logs_onedrive.clear()
+                        st.rerun()
+
+                logs = read_license_logs_onedrive("OGSM/TAILIEU_BAN")
+                if not logs:
+                    st.info("Chưa có dữ liệu thống kê (hệ thống sẽ tự động ghi lại từ lần xuất file tiếp theo).")
+                else:
+                    all_titles = sorted(list({row.get("Tieu_de", "") for row in logs if row.get("Tieu_de")}))
+                    filter_title = st.selectbox(
+                        "Lọc theo tiêu đề tài liệu:",
+                        options=["Tất cả tiêu đề"] + all_titles,
+                        key="filter_stat_title_tab6"
+                    )
+
+                    filtered_logs = logs if filter_title == "Tất cả tiêu đề" else [
+                        r for r in logs if r.get("Tieu_de") == filter_title
+                    ]
+
+                    summary_counts = {}
+                    for r in filtered_logs:
+                        key = (r.get("Thang", "N/A"), r.get("Tieu_de", "N/A"))
+                        summary_counts[key] = summary_counts.get(key, 0) + 1
+
+                    summary_rows = [
+                        {"Tháng": k[0], "Tiêu đề tài liệu": k[1], "Số bản đã xuất": v}
+                        for k, v in sorted(summary_counts.items(), key=lambda x: (x[0][0], x[0][1]), reverse=True)
+                    ]
+
+                    st.metric("Tổng số bản đã xuất (theo bộ lọc)", len(filtered_logs))
+                    st.dataframe(summary_rows, use_container_width=True, hide_index=True)
+
+                    with st.expander("Xem chi tiết từng lượt cấp bản quyền"):
+                        st.dataframe(list(reversed(filtered_logs)), use_container_width=True, hide_index=True)
