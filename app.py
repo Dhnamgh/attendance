@@ -1250,7 +1250,7 @@ def _parse_buyer_text(raw_text):
     if email:
         text = text.replace(email, " ")
 
-    # 2. Trích xuất Số điện thoại Việt Nam (hỗ trợ 09x, +84, hoặc có dấu chấm/gạch/cách)
+    # 2. Trích xuất Số điện thoại Việt Nam (09x, +84, có dấu chấm/gạch/cách)
     phone_match = re.search(r"(?:\+?84|0)(?:[\s.\-]*\d){8,10}\b", text)
     phone = ""
     if phone_match:
@@ -1261,18 +1261,64 @@ def _parse_buyer_text(raw_text):
             digits = "0" + digits[2:]
         phone = digits
 
-    # 3. Trích xuất Họ tên từ phần văn bản còn lại
-    cleaned = re.sub(
-        r"(?i)\b(họ\s*(?:và\s*)?tên|tên\s*khách(?:\s*hàng)?|người\s*nhận|số\s*điện\s*thoại|điện\s*thoại|sđt|sdt|đt|phone|tel|e-?mail|gmail|thư\s*điện\s*tử)\b\s*[:\-–]?",
-        " ",
+    # 3. Trích xuất Họ tên
+    name = ""
+    # Ưu tiên 1: Tìm dòng có nhãn rõ ràng (Họ tên:, Tên:, Người nhận:...)
+    labeled_match = re.search(
+        r"(?im)^[\s\-•*+]*(?:họ\s*(?:và\s*)?tên|tên\s*(?:khách(?:\s*hàng)?|người\s*nhận|đầy\s*đủ)?|người\s*nhận)\s*[:\-–]\s*([^\n\r,;|]+)",
         text,
     )
-    candidates = [seg.strip(" :;-–|/.\t\r\n") for seg in re.split(r"[\n\r,;|/]+|\s+-\s+", cleaned)]
-    name = ""
-    for seg in candidates:
-        if len(seg) >= 2 and not re.search(r"\d", seg) and re.search(r"[a-zA-ZÀ-ỹ]", seg):
-            name = re.sub(r"\s+", " ", seg).strip()
-            break
+    if labeled_match:
+        cand = labeled_match.group(1).strip(" :;-–|/.\t\r\n")
+        if not re.search(r"\d", cand) and len(cand) >= 2:
+            name = re.sub(r"\s+", " ", cand)
+
+    # Ưu tiên 2: Chấm điểm từng cụm từ sau khi loại bỏ câu chào và địa chỉ
+    if not name:
+        cleaned = re.sub(
+            r"(?i)\b(thông\s*tin(?:\s*của\s*(?:em|mình|tôi|anh|chị))?\s*(?:là|gồm)?|em\s*gửi(?:\s*thông\s*tin)?|dạ|ạ|xin\s*chào|chào\s*(?:thầy|cô|anh|chị|ad|shop)|họ\s*(?:và\s*)?tên|tên|số\s*điện\s*thoại|điện\s*thoại|sđt|sdt|đt|phone|tel|e-?mail|gmail|địa\s*chỉ|address)\b\s*[:\-–]?",
+            " ",
+            text,
+        )
+        # Bỏ đầu dòng gạch đầu dòng (- , • , * , + )
+        cleaned = re.sub(r"(?m)^[\s\-•*+]+", "", cleaned)
+        candidates = [seg.strip(" :;-–|/.\t\r\n") for seg in re.split(r"[\n\r,;|/]+|\s+-\s+", cleaned)]
+
+        # Từ khóa nhận diện địa chỉ hành chính để tránh lấy nhầm
+        addr_pattern = re.compile(
+            r"(?i)^(?:số|ngõ|ngách|hẻm|đường|phố|phường|p\.|xã|thị\s*trấn|tt\.|quận|q\.|huyện|thị\s*xã|tx\.|thành\s*phố|tp\.?|tỉnh|khu\s*phố|kp\.|ấp|thôn|tổ)\b"
+        )
+
+        best_score = -999
+        for seg in candidates:
+            if len(seg) < 2 or re.search(r"\d", seg) or not re.search(r"[a-zA-ZÀ-ỹ]", seg):
+                continue
+            if addr_pattern.search(seg):
+                continue
+
+            words = seg.split()
+            if not (2 <= len(words) <= 6):
+                continue
+
+            score = 0
+            # Cộng điểm cao nếu các từ đều viết hoa chữ cái đầu (đặc trưng họ tên người Việt)
+            cap_words = sum(1 for w in words if w[0].isupper())
+            if cap_words == len(words):
+                score += 10
+            elif cap_words >= 2:
+                score += 5
+
+            # Độ dài phổ biến của họ tên Việt Nam (2 đến 4 từ)
+            if 2 <= len(words) <= 4:
+                score += 4
+
+            # Trừ điểm nếu chứa đại từ/từ nối câu giao tiếp
+            if re.search(r"(?i)\b(của|là|em|anh|chị|mình|tôi|gửi|nhận|đăng\s*ký|mua|sách|tài\s*liệu|pdf|file)\b", seg):
+                score -= 10
+
+            if score > best_score:
+                best_score = score
+                name = re.sub(r"\s+", " ", seg).strip()
 
     return name, phone, email
 
