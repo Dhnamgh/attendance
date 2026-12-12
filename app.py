@@ -1312,9 +1312,6 @@ def _parse_buyer_text(raw_text):
 
     return name, phone, email
 # ----------------- TAB 6: CẤP BẢN QUYỀN & XUẤT FILE PDF -----------------
-import csv
-from datetime import datetime, timezone, timedelta
-
 def _get_vn_now():
     return datetime.now(timezone(timedelta(hours=7)))
 
