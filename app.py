@@ -1205,64 +1205,60 @@ def _parse_buyer_text(raw_text):
 
     text = raw_text.strip()
 
-    # 1. Trích xuất Email & SĐT bằng Regex (luôn chính xác 100%, 0 giây)
+    # 1. Lấy khóa Gemini API từ Secrets (hỗ trợ cả [gemini] api_key)
+    gemini_key = (
+        st.secrets.get("gemini", {}).get("api_key")
+        or st.secrets.get("gemini", {}).get("GEMINI_API_KEY")
+        or st.secrets.get("GEMINI_API_KEY")
+        or st.secrets.get("GOOGLE_API_KEY")
+    )
+
+    if gemini_key:
+        for model_name in ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"):
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={gemini_key}"
+                prompt = (
+                    "Trích xuất thông tin người nhận tài liệu từ tin nhắn sau và CHỈ trả về JSON đúng 3 khóa "
+                    '{"name": "", "phone": "", "email": ""}.\n'
+                    "Quy tắc:\n"
+                    "- name: Họ và tên đầy đủ của người nhận (viết hoa chữ cái đầu mỗi từ, bỏ danh xưng BS/ThS/TS/anh/chị/em, bỏ toàn bộ lời chào, câu đùa hay địa chỉ). Nếu không có tên, để rỗng.\n"
+                    "- phone: Số điện thoại Việt Nam chuẩn dạng 0xxxxxxxxx (bỏ dấu chấm/cách/gạch ngang, đổi +84 thành 0).\n"
+                    "- email: Địa chỉ email hợp lệ (nếu có).\n\n"
+                    f"Tin nhắn khách hàng:\n{text}"
+                )
+                res = requests.post(
+                    url,
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"}
+                    },
+                    timeout=8,
+                )
+                if res.status_code == 200:
+                    import json
+                    data = json.loads(res.json()["candidates"][0]["content"]["parts"][0]["text"])
+                    ai_name = str(data.get("name", "")).strip()
+                    ai_phone = re.sub(r"\D", "", str(data.get("phone", "")))
+                    if ai_phone.startswith("84") and len(ai_phone) >= 11:
+                        ai_phone = "0" + ai_phone[2:]
+                    ai_email = str(data.get("email", "")).strip()
+                    return ai_name, ai_phone, ai_email
+            except Exception:
+                continue
+
+    # 2. Dự phòng tối giản khi mất mạng / lỗi API (chỉ tách SĐT và Email)
     email_match = re.search(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
     email = email_match.group(0).strip() if email_match else ""
 
-    phone_matches = list(re.finditer(r"(?:\+?84|0)(?:[\s.\-]*\d){8,10}\b", text))
+    phone_match = re.search(r"(?:\+?84|0)(?:[\s.\-]*\d){8,10}\b", text)
     phone = ""
-    if phone_matches:
-        chosen_match = phone_matches[0]
-        for m in phone_matches:
-            d = re.sub(r"\D", "", m.group(0))
-            if d.startswith("84") and len(d) >= 11:
-                d = "0" + d[2:]
-            if len(d) == 10 and d[:2] in ("03", "05", "07", "08", "09"):
-                chosen_match = m
-                break
-        digits = re.sub(r"\D", "", chosen_match.group(0))
+    if phone_match:
+        digits = re.sub(r"\D", "", phone_match.group(0))
         if digits.startswith("84") and len(digits) >= 11:
             digits = "0" + digits[2:]
         phone = digits
 
-    # 2. Tầng 1: Lọc nhanh cục bộ (0 giây, không tốn API) cho tin nhắn có cấu trúc rõ ràng
-    work_text = text
-    if email:
-        work_text = work_text.replace(email, " , ")
-    for m in reversed(phone_matches):
-        work_text = work_text[:m.start()] + " , " + work_text[m.end():]
-
-    name = ""
-    # Trường hợp A: Có nhãn rõ ràng (Họ tên:, Tên:, Người nhận:)
-    labeled_match = re.search(
-        r"(?im)^[\s\-•*+]*(?:họ\s*(?:và\s*)?tên|tên\s*(?:khách(?:\s*hàng)?|người\s*nhận|đầy\s*đủ)?|người\s*nhận)\s*[:\-–]\s*([^\n\r,;|]+)",
-        work_text,
-    )
-    if labeled_match:
-        cand = labeled_match.group(1).strip(" :;-–|/.\t\r\n")
-        if not re.search(r"\d", cand) and 2 <= len(cand.split()) <= 5:
-            name = re.sub(r"\s+", " ", cand)
-
-    # Trường hợp B: Các cụm tách biệt bằng xuống dòng hoặc dấu phân cách, viết hoa chữ cái đầu chuẩn tên người
-    if not name:
-        stop_words = {
-            "em", "anh", "chị", "mình", "tôi", "bạn", "là", "có", "số", "điện", "thoại",
-            "sđt", "sdt", "đt", "email", "gmail", "zalo", "mà", "không", "và", "với",
-            "ở", "tại", "địa", "chỉ", "nhận", "gửi", "mua", "sách", "tài", "liệu", "ạ", "nhé",
-            "chào", "đẹp", "trai", "dễ", "thương", "thông", "tin", "của", "tên", "họ"
-        }
-        segments = [s.strip(" :;-–|/.\t\r\n") for s in re.split(r"[\n\r,;|/]+|\s+-\s+", work_text)]
-        for seg in segments:
-            words = seg.split()
-            if 2 <= len(words) <= 4 and not re.search(r"\d", seg):
-                if all(w[0].isupper() and w.lower() not in stop_words for w in words):
-                    name = seg
-                    break
-
-    # Nếu Tầng 1 đã tách đủ Họ tên, SĐT (và Email nếu trong tin có @), trả về ngay lập tức
-    has_at = "@" in text
-    if name and phone and (email or not has_at):
-        return name, phone, email
+    return "", phone, email
 
     # 3. Tầng 2: Chỉ gọi Gemini Flash-Lite khi câu văn nói mơ hồ / không tách chắc chắn được tên
     gemini_key = (
