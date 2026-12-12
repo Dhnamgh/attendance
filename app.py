@@ -1211,11 +1211,10 @@ def _parse_buyer_text(raw_text):
     if email:
         text = text.replace(email, " , ")
 
-    # 2. Trích xuất Số điện thoại Việt Nam (09x, +84, có dấu chấm/gạch/cách)
+    # 2. Trích xuất Số điện thoại Việt Nam
     phone_matches = list(re.finditer(r"(?:\+?84|0)(?:[\s.\-]*\d){8,10}\b", text))
     phone = ""
     if phone_matches:
-        # Ưu tiên số điện thoại di động (đầu 03, 05, 07, 08, 09) nếu khách gửi nhiều số
         chosen_match = phone_matches[0]
         for m in phone_matches:
             d = re.sub(r"\D", "", m.group(0))
@@ -1231,13 +1230,12 @@ def _parse_buyer_text(raw_text):
             digits = "0" + digits[2:]
         phone = digits
 
-        # Thay tất cả SĐT tìm thấy bằng dấu phẩy để tách ranh giới tên khi khách viết liền
         for m in reversed(phone_matches):
             text = text[:m.start()] + " , " + text[m.end():]
 
     # 3. Trích xuất Họ tên
     name = ""
-    # Ưu tiên 1: Dòng có nhãn rõ ràng (Họ tên:, Tên:, Người nhận:...)
+    # Ưu tiên 1: Có nhãn rõ ràng (Họ tên:, Tên:, Người nhận:...)
     labeled_match = re.search(
         r"(?im)^[\s\-•*+]*(?:họ\s*(?:và\s*)?tên|tên\s*(?:khách(?:\s*hàng)?|người\s*nhận|đầy\s*đủ)?|người\s*nhận)\s*[:\-–]\s*([^\n\r,;|]+)",
         text,
@@ -1247,10 +1245,26 @@ def _parse_buyer_text(raw_text):
         if not re.search(r"\d", cand) and len(cand) >= 2:
             name = re.sub(r"\s+", " ", cand)
 
-    # Ưu tiên 2: Phân tích từng cụm sau khi làm sạch câu chào, xưng hô và địa chỉ
+    # Ưu tiên 2: Mẫu câu tự giới thiệu trong văn nói ("em là ...", "mình tên là ...", "tôi là ...")
+    if not name:
+        intro_match = re.search(
+            r"(?i)\b(?:em|mình|tôi|anh|chị|tên(?:\s+của)?\s+(?:em|mình|tôi|anh|chị))\s+(?:tên\s+là|tên|là)\s+([a-zA-ZÀ-ỹ]+(?:\s+[a-zA-ZÀ-ỹ]+){1,4})(?=\s*(?:[,.;|\n\r\-]|$))",
+            text,
+        )
+        if intro_match:
+            cand = intro_match.group(1).strip()
+            # Cắt bỏ nếu phía sau tên dính thêm từ chỉ số điện thoại/email
+            cand = re.split(r"(?i)\b(?:sđt|sdt|đt|số|email|gmail|zalo|địa\s*chỉ)\b", cand)[0].strip()
+            words = cand.split()
+            if 2 <= len(words) <= 5 and not re.search(r"\d", cand):
+                cap_words = sum(1 for w in words if w[0].isupper())
+                formatted = cand.title() if cap_words == 0 else cand
+                name = re.sub(r"\s+", " ", formatted).strip()
+
+    # Ưu tiên 3: Tách cụm và chấm điểm
     if not name:
         cleaned = re.sub(
-            r"(?i)\b(thông\s*tin(?:\s*của\s*(?:em|mình|tôi|anh|chị))?\s*(?:là|gồm)?|em\s*gửi(?:\s*thông\s*tin)?|dạ|ạ|xin\s*chào|chào\s*(?:thầy|cô|anh|chị|ad|shop)|họ\s*(?:và\s*)?tên|tên|số\s*điện\s*thoại|điện\s*thoại|sđt|sdt|đt|phone|tel|e-?mail|gmail|địa\s*chỉ|address|zalo)\b\s*[:\-–]?",
+            r"(?i)\b(cho\s+(?:em|mình|tôi|anh|chị)\s+(?:mua|đăng\s*ký|xin|nhận)\s*(?:sách|tài\s*liệu|ebook|file)?|thông\s*tin(?:\s*của\s*(?:em|mình|tôi|anh|chị))?\s*(?:là|gồm)?|em\s*gửi(?:\s*thông\s*tin)?|dạ|ạ|xin\s*chào|chào\s*(?:thầy|cô|anh|chị|ad|shop)|họ\s*(?:và\s*)?tên|tên|số\s*điện\s*thoại|điện\s*thoại|sđt|sdt|đt|phone|tel|e-?mail|gmail|địa\s*chỉ|address|zalo)\b\s*[:\-–]?",
             " , ",
             text,
         )
@@ -1260,9 +1274,8 @@ def _parse_buyer_text(raw_text):
         addr_pattern = re.compile(
             r"(?i)^(?:số|ngõ|ngách|hẻm|đường|phố|phường|p\.|xã|thị\s*trấn|tt\.|quận|q\.|huyện|thị\s*xã|tx\.|thành\s*phố|tp\.?|tỉnh|khu\s*phố|kp\.|ấp|thôn|tổ|bệnh\s*viện|bv|trường|đại\s*học|đh|khoa)\b"
         )
-        # Bỏ các từ xưng hô hoặc học hàm đứng đầu cụm tên (ví dụ: "Em Lê Ngọc Bình" -> "Lê Ngọc Bình")
         prefix_pattern = re.compile(
-            r"(?i)^(?:em|anh|chị|mình|tôi|bạn|bs\.?|ths\.?|ts\.?|pgs\.?|gs\.?|ds\.?|đd\.?|cn\.?)\s+"
+            r"(?i)^(?:(?:em|anh|chị|mình|tôi)\s+là\s+|(?:em|anh|chị|mình|tôi|bạn|bs\.?|ths\.?|ts\.?|pgs\.?|gs\.?|ds\.?|đd\.?|cn\.?)\s+)"
         )
 
         best_score = -999
@@ -1284,7 +1297,6 @@ def _parse_buyer_text(raw_text):
             elif cap_words >= 2:
                 score += 5
             elif cap_words == 0 and len(words) in (2, 3, 4):
-                # Hỗ trợ khách gõ toàn chữ thường không viết hoa (vd: "lê ngọc bình")
                 score += 3
 
             if 2 <= len(words) <= 4:
@@ -1295,7 +1307,6 @@ def _parse_buyer_text(raw_text):
 
             if score > best_score:
                 best_score = score
-                # Chuẩn hóa viết hoa chữ cái đầu nếu khách gõ toàn chữ thường
                 formatted = seg.title() if cap_words == 0 else seg
                 name = re.sub(r"\s+", " ", formatted).strip()
 
