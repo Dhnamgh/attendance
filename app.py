@@ -1223,17 +1223,14 @@ def _parse_buyer_text(raw_text):
             if len(d) == 10 and d[:2] in ("03", "05", "07", "08", "09"):
                 chosen_match = m
                 break
-
-        raw_phone = chosen_match.group(0)
-        digits = re.sub(r"\D", "", raw_phone)
+        digits = re.sub(r"\D", "", chosen_match.group(0))
         if digits.startswith("84") and len(digits) >= 11:
             digits = "0" + digits[2:]
         phone = digits
-
         for m in reversed(phone_matches):
             text = text[:m.start()] + " , " + text[m.end():]
 
-    # 3. Trích xuất Họ tên
+    # 3. Trích xuất Họ tên (100% nội bộ, không gọi API)
     name = ""
     # Ưu tiên 1: Có nhãn rõ ràng (Họ tên:, Tên:, Người nhận:...)
     labeled_match = re.search(
@@ -1245,70 +1242,51 @@ def _parse_buyer_text(raw_text):
         if not re.search(r"\d", cand) and len(cand) >= 2:
             name = re.sub(r"\s+", " ", cand)
 
-    # Ưu tiên 2: Mẫu câu tự giới thiệu trong văn nói ("em là ...", "mình tên là ...", "tôi là ...")
+    # Ưu tiên 2: Dò theo Họ người Việt phổ biến + 1 đến 3 chữ đệm/tên phía sau
     if not name:
-        intro_match = re.search(
-            r"(?i)\b(?:em|mình|tôi|anh|chị|tên(?:\s+của)?\s+(?:em|mình|tôi|anh|chị))\s+(?:tên\s+là|tên|là)\s+([a-zA-ZÀ-ỹ]+(?:\s+[a-zA-ZÀ-ỹ]+){1,4})(?=\s*(?:[,.;|\n\r\-]|$))",
-            text,
+        vn_surnames = (
+            r"nguyễn|trần|lê|phạm|hoàng|huỳnh|phan|vũ|võ|đặng|bùi|đỗ|hồ|ngô|dương|lý|đào|"
+            r"đoàn|vương|trịnh|trương|đinh|lâm|phùng|mai|tô|hà|tăng|châu|tạ|quách|thái|lưu|"
+            r"lương|nghiêm|tống|cao|ninh|khương|khuất|nhâm|la|kiều|mạc|doãn|diệp|trầm|bạch|"
+            r"âu|từ|triệu|chu|hứa|thạch|danh|sơn|kim|nông|vi|bế|lục|ma|sầm|đồng|ung|tiêu"
         )
-        if intro_match:
-            cand = intro_match.group(1).strip()
-            # Cắt bỏ nếu phía sau tên dính thêm từ chỉ số điện thoại/email
-            cand = re.split(r"(?i)\b(?:sđt|sdt|đt|số|email|gmail|zalo|địa\s*chỉ)\b", cand)[0].strip()
-            words = cand.split()
-            if 2 <= len(words) <= 5 and not re.search(r"\d", cand):
-                cap_words = sum(1 for w in words if w[0].isupper())
-                formatted = cand.title() if cap_words == 0 else cand
-                name = re.sub(r"\s+", " ", formatted).strip()
+        stop_words = {
+            "em", "anh", "chị", "mình", "tôi", "bạn", "là", "có", "số", "điện", "thoại",
+            "sđt", "sdt", "đt", "email", "gmail", "zalo", "mà", "không", "và", "với",
+            "ở", "tại", "địa", "chỉ", "nhận", "gửi", "mua", "sách", "tài", "liệu", "ạ", "nhé"
+        }
+        surname_pattern = re.compile(
+            rf"(?i)\b({vn_surnames})\s+([a-zA-ZÀ-ỹ]+(?:\s+[a-zA-ZÀ-ỹ]+){{1,3}})\b"
+        )
+        for m in surname_pattern.finditer(text):
+            raw_cand = f"{m.group(1)} {m.group(2)}"
+            words = raw_cand.split()
+            clean_words = [words[0]]
+            for w in words[1:]:
+                if w.lower() in stop_words:
+                    break
+                clean_words.append(w)
+            if 2 <= len(clean_words) <= 4:
+                cand = " ".join(clean_words)
+                cap_words = sum(1 for w in clean_words if w[0].isupper())
+                name = cand.title() if cap_words == 0 else cand
+                break
 
-    # Ưu tiên 3: Tách cụm và chấm điểm
+    # Ưu tiên 3: Dự phòng nếu là họ hiếm hoặc tên nước ngoài
     if not name:
         cleaned = re.sub(
-            r"(?i)\b(cho\s+(?:em|mình|tôi|anh|chị)\s+(?:mua|đăng\s*ký|xin|nhận)\s*(?:sách|tài\s*liệu|ebook|file)?|thông\s*tin(?:\s*của\s*(?:em|mình|tôi|anh|chị))?\s*(?:là|gồm)?|em\s*gửi(?:\s*thông\s*tin)?|dạ|ạ|xin\s*chào|chào\s*(?:thầy|cô|anh|chị|ad|shop)|họ\s*(?:và\s*)?tên|tên|số\s*điện\s*thoại|điện\s*thoại|sđt|sdt|đt|phone|tel|e-?mail|gmail|địa\s*chỉ|address|zalo)\b\s*[:\-–]?",
+            r"(?i)\b(chào\s+anh\s+đẹp\s+trai|cho\s+(?:em|mình|tôi|anh|chị)\s+(?:mua|đăng\s*ký|xin|nhận)\s*(?:sách|tài\s*liệu|ebook|file)?|thông\s*tin(?:\s*của\s*(?:em|mình|tôi|anh|chị))?\s*(?:là|gồm)?|em\s*gửi(?:\s*thông\s*tin)?|dạ|ạ|xin\s*chào|chào\s*(?:thầy|cô|anh|chị|ad|shop)|họ\s*(?:và\s*)?tên|tên|số\s*điện\s*thoại|điện\s*thoại|sđt|sdt|đt|phone|tel|e-?mail|gmail|địa\s*chỉ|address|zalo)\b\s*[:\-–]?",
             " , ",
             text,
         )
-        cleaned = re.sub(r"(?m)^[\s\-•*+]+", "", cleaned)
         candidates = [seg.strip(" :;-–|/.\t\r\n") for seg in re.split(r"[\n\r,;|/]+|\s+-\s+", cleaned)]
-
-        addr_pattern = re.compile(
-            r"(?i)^(?:số|ngõ|ngách|hẻm|đường|phố|phường|p\.|xã|thị\s*trấn|tt\.|quận|q\.|huyện|thị\s*xã|tx\.|thành\s*phố|tp\.?|tỉnh|khu\s*phố|kp\.|ấp|thôn|tổ|bệnh\s*viện|bv|trường|đại\s*học|đh|khoa)\b"
-        )
-        prefix_pattern = re.compile(
-            r"(?i)^(?:(?:em|anh|chị|mình|tôi)\s+là\s+|(?:em|anh|chị|mình|tôi|bạn|bs\.?|ths\.?|ts\.?|pgs\.?|gs\.?|ds\.?|đd\.?|cn\.?)\s+)"
-        )
-
-        best_score = -999
-        for raw_seg in candidates:
-            seg = prefix_pattern.sub("", raw_seg).strip(" :;-–|/.\t\r\n")
-            if len(seg) < 2 or re.search(r"\d", seg) or not re.search(r"[a-zA-ZÀ-ỹ]", seg):
-                continue
-            if addr_pattern.search(seg):
-                continue
-
+        for seg in candidates:
             words = seg.split()
-            if not (2 <= len(words) <= 6):
-                continue
-
-            score = 0
-            cap_words = sum(1 for w in words if w[0].isupper())
-            if cap_words == len(words):
-                score += 10
-            elif cap_words >= 2:
-                score += 5
-            elif cap_words == 0 and len(words) in (2, 3, 4):
-                score += 3
-
-            if 2 <= len(words) <= 4:
-                score += 4
-
-            if re.search(r"(?i)\b(của|là|em|anh|chị|mình|tôi|gửi|nhận|đăng\s*ký|mua|sách|tài\s*liệu|pdf|file|nhờ|giúp|với|nhé|nha)\b", seg):
-                score -= 12
-
-            if score > best_score:
-                best_score = score
-                formatted = seg.title() if cap_words == 0 else seg
-                name = re.sub(r"\s+", " ", formatted).strip()
+            if 2 <= len(words) <= 4 and not re.search(r"\d", seg) and re.search(r"[a-zA-ZÀ-ỹ]", seg):
+                if not re.search(r"(?i)\b(của|là|em|anh|chị|mình|tôi|gửi|nhận|mua|sách|đẹp\s*trai)\b", seg):
+                    cap_words = sum(1 for w in words if w[0].isupper())
+                    name = seg.title() if cap_words == 0 else seg
+                    break
 
     return name, phone, email
 # ----------------- TAB 6: CẤP BẢN QUYỀN & XUẤT FILE PDF -----------------
