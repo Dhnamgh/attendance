@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+import re
 from datetime import datetime, timedelta, timezone
 import math
 import io
@@ -1196,7 +1197,85 @@ def send_pdf_via_email(to_email, buyer_name, doc_title, pdf_bytes, pdf_filename,
         return True, "Đã gửi email thành công!"
     except Exception as e:
         return False, f"Lỗi gửi email: {e}"
+
+def _parse_buyer_text(raw_text):
+    if not raw_text or not raw_text.strip():
+        return "", "", ""
+
+    text = raw_text.strip()
+
+    # 1. Trích xuất Email
+    email_match = re.search(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
+    email = email_match.group(0).strip() if email_match else ""
+    if email:
+        text = text.replace(email, " ")
+
+    # 2. Trích xuất Số điện thoại Việt Nam (hỗ trợ 09x, +84, hoặc có dấu chấm/gạch/cách như 0909.123.456)
+    phone_match = re.search(r"(?:\+?84|0)(?:[\s.\-]*\d){8,10}\b", text)
+    phone = ""
+    if phone_match:
+        raw_phone = phone_match.group(0)
+        text = text.replace(raw_phone, " ")
+        digits = re.sub(r"\D", "", raw_phone)
+        if digits.startswith("84") and len(digits) >= 11:
+            digits = "0" + digits[2:]
+        phone = digits
+
+    # 3. Trích xuất Họ tên từ phần văn bản còn lại
+    # Loại bỏ các từ khóa nhãn thường gặp (Họ tên, SĐT, Email, ĐT, Mail...)
+    cleaned = re.sub(
+        r"(?i)\b(họ\s*(?:và\s*)?tên|tên\s*khách(?:\s*hàng)?|người\s*nhận|số\s*điện\s*thoại|điện\s*thoại|sđt|sdt|đt|phone|tel|e-?mail|gmail|thư\s*điện\s*tử)\b\s*[:\-–]?",
+        " ",
+        text,
+    )
+    # Tách theo dòng hoặc dấu phân cách (, ; | - /), ưu tiên cụm từ có chữ cái tiếng Việt và không chứa số
+    candidates = [seg.strip(" :;-–|/.\t\r\n") for seg in re.split(r"[\n\r,;|/]+|\s+-\s+", cleaned)]
+    name = ""
+    for seg in candidates:
+        if len(seg) >= 2 and not re.search(r"\d", seg) and re.search(r"[a-zA-ZÀ-ỹ]", seg):
+            name = re.sub(r"\s+", " ", seg).strip()
+            break
+
+    return name, phone, email
 # ----------------- TAB 6: CẤP BẢN QUYỀN & XUẤT FILE PDF -----------------
+def _parse_buyer_text(raw_text):
+    if not raw_text or not raw_text.strip():
+        return "", "", ""
+
+    text = raw_text.strip()
+
+    # 1. Trích xuất Email
+    email_match = re.search(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
+    email = email_match.group(0).strip() if email_match else ""
+    if email:
+        text = text.replace(email, " ")
+
+    # 2. Trích xuất Số điện thoại Việt Nam (hỗ trợ 09x, +84, hoặc có dấu chấm/gạch/cách)
+    phone_match = re.search(r"(?:\+?84|0)(?:[\s.\-]*\d){8,10}\b", text)
+    phone = ""
+    if phone_match:
+        raw_phone = phone_match.group(0)
+        text = text.replace(raw_phone, " ")
+        digits = re.sub(r"\D", "", raw_phone)
+        if digits.startswith("84") and len(digits) >= 11:
+            digits = "0" + digits[2:]
+        phone = digits
+
+    # 3. Trích xuất Họ tên từ phần văn bản còn lại
+    cleaned = re.sub(
+        r"(?i)\b(họ\s*(?:và\s*)?tên|tên\s*khách(?:\s*hàng)?|người\s*nhận|số\s*điện\s*thoại|điện\s*thoại|sđt|sdt|đt|phone|tel|e-?mail|gmail|thư\s*điện\s*tử)\b\s*[:\-–]?",
+        " ",
+        text,
+    )
+    candidates = [seg.strip(" :;-–|/.\t\r\n") for seg in re.split(r"[\n\r,;|/]+|\s+-\s+", cleaned)]
+    name = ""
+    for seg in candidates:
+        if len(seg) >= 2 and not re.search(r"\d", seg) and re.search(r"[a-zA-ZÀ-ỹ]", seg):
+            name = re.sub(r"\s+", " ", seg).strip()
+            break
+
+    return name, phone, email
+
 with tabs[5]:
     if "tab6_unlocked" not in st.session_state:
         st.session_state["tab6_unlocked"] = False
@@ -1208,7 +1287,6 @@ with tabs[5]:
     )
 
     if not st.session_state["tab6_unlocked"]:
-        # Căn giữa khung đăng nhập trên máy tính (tự co giãn đầy màn hình trên điện thoại)
         _, col_center, _ = st.columns([1.3, 2, 1.3])
         with col_center:
             st.subheader("🔐 CẤP BẢN QUYỀN & XUẤT FILE PDF")
@@ -1230,19 +1308,25 @@ with tabs[5]:
                         else:
                             st.error("Mật khẩu quản trị không đúng!")
     else:
-        # Căn giữa khung thao tác chính (rộng vừa phải, không bị tràn ngang)
         _, col_main, _ = st.columns([0.8, 3.4, 0.8])
         with col_main:
             st.subheader("🔐 CẤP BẢN QUYỀN & XUẤT FILE PDF")
 
+            with st.expander("ℹ️ Hướng dẫn quy trình & cơ chế bảo mật", expanded=False):
+                st.markdown("""
+                * **Nguồn tài liệu:** Đặt file `.pdf` gốc trong thư mục `OGSM/TAILIEU_BAN` trên OneDrive và bấm **Làm mới**.
+                * **Cơ chế bảo vệ:** Tự động chèn dòng bản quyền cá nhân ở chân mỗi trang, khóa sao chép/chỉnh sửa và đặt mật khẩu mở file.
+                * **Dán nhanh thông tin:** Dán nguyên tin nhắn của khách vào ô **Dán nhanh** để hệ thống tự tách Họ tên, SĐT và Email.
+                """)
+
             col_top1, col_top2 = st.columns([4, 1])
             with col_top1:
                 pdf_list = list_onedrive_pdfs("OGSM/TAILIEU_BAN")
-            pdf_names = [f["name"] for f in pdf_list]
-            selected_pdf_name = st.selectbox(
-                "1. Chọn tài liệu PDF gốc từ OneDrive (thư mục OGSM/TAILIEU_BAN):",
-                options=pdf_names if pdf_names else ["(Chưa tìm thấy file PDF trong thư mục OGSM/TAILIEU_BAN)"]
-            )
+                pdf_names = [f["name"] for f in pdf_list]
+                selected_pdf_name = st.selectbox(
+                    "1. Chọn tài liệu PDF gốc từ OneDrive (thư mục OGSM/TAILIEU_BAN):",
+                    options=pdf_names if pdf_names else ["(Chưa tìm thấy file PDF trong thư mục OGSM/TAILIEU_BAN)"]
+                )
             with col_top2:
                 st.write("")
                 st.write("")
@@ -1250,13 +1334,30 @@ with tabs[5]:
                     list_onedrive_pdfs.clear()
                     st.rerun()
 
+            def _on_quick_paste_change():
+                p_name, p_phone, p_email = _parse_buyer_text(st.session_state.get("tab6_quick_paste", ""))
+                if p_name:
+                    st.session_state["tab6_buyer_name"] = p_name
+                if p_phone:
+                    st.session_state["tab6_buyer_phone"] = p_phone
+                if p_email:
+                    st.session_state["tab6_buyer_email"] = p_email
+
+            st.text_area(
+                "⚡ Dán nhanh tin nhắn khách hàng (tự động tách Họ tên, SĐT, Email):",
+                key="tab6_quick_paste",
+                height=78,
+                placeholder="Dán nguyên đoạn tin nhắn của khách vào đây rồi nhấn Ctrl+Enter hoặc chạm ra ngoài...",
+                on_change=_on_quick_paste_change,
+            )
+
             col_b1, col_b2, col_b3 = st.columns(3)
             with col_b1:
-                buyer_name = st.text_input("2. Họ tên người nhận:", placeholder="Nguyễn Văn A").strip()
+                buyer_name = st.text_input("2. Họ tên người nhận:", key="tab6_buyer_name", placeholder="Nguyễn Văn A").strip()
             with col_b2:
-                buyer_phone = st.text_input("3. Số điện thoại:", placeholder="0901234567").strip()
+                buyer_phone = st.text_input("3. Số điện thoại:", key="tab6_buyer_phone", placeholder="0901234567").strip()
             with col_b3:
-                buyer_email = st.text_input("4. Email người nhận:", placeholder="nguoinhan@gmail.com").strip()
+                buyer_email = st.text_input("4. Email người nhận:", key="tab6_buyer_email", placeholder="nguoinhan@gmail.com").strip()
 
             pwd_mode = st.radio(
                 "5. Mật khẩu mở file PDF:",
@@ -1291,7 +1392,6 @@ with tabs[5]:
 
                         st.session_state["ready_pdf_bytes"] = protected_bytes
                         st.session_state["ready_pdf_name"] = out_filename
-                        st.session_state["ready_pdf_pwd"] = chosen_pwd
                         st.session_state["ready_pdf_buyer"] = buyer_label
 
                         if btn_generate_and_email:
@@ -1305,17 +1405,11 @@ with tabs[5]:
 
             if st.session_state.get("ready_pdf_bytes"):
                 st.markdown("---")
-                st.success(f"Sẵn sàng bản quyền cho: **{st.session_state['ready_pdf_buyer']}**")
-                c_res1, c_res2 = st.columns([3, 2])
-                with c_res1:
-                    st.text_input("Mật khẩu mở file PDF:", value=st.session_state["ready_pdf_pwd"], disabled=True)
-                with c_res2:
-                    st.write("")
-                    st.write("")
-                    st.download_button(
-                        label="⬇️ TẢI FILE PDF ĐÃ ĐÓNG DẤU",
-                        data=st.session_state["ready_pdf_bytes"],
-                        file_name=st.session_state["ready_pdf_name"],
-                        mime="application/pdf",
-                        use_container_width=True
-                    )
+                st.success(f"Đã đóng dấu bản quyền cho: **{st.session_state['ready_pdf_buyer']}**")
+                st.download_button(
+                    label="⬇️ TẢI FILE PDF ĐÃ ĐÓNG DẤU",
+                    data=st.session_state["ready_pdf_bytes"],
+                    file_name=st.session_state["ready_pdf_name"],
+                    mime="application/pdf",
+                    use_container_width=True
+                )
