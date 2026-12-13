@@ -1406,7 +1406,7 @@ with tabs[5]:
     else:
         _, col_main, _ = st.columns([0.8, 3.4, 0.8])
         with col_main:
-            st.subheader("🔐 CẤP BẢN QUYỀN & XUẤT FILE PDF")
+            st.markdown("##### 🔐 CẤP BẢN QUYỀN EBOOK")
 
             col_top1, col_top2 = st.columns([4, 1])
             with col_top1:
