@@ -1303,7 +1303,6 @@ def _parse_buyer_text(raw_text):
             ]
         else:
             urls = [
-                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={gemini_key}",
                 f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key={gemini_key}",
                 f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}",
             ]
@@ -1382,13 +1381,6 @@ with tabs[5]:
         _, col_main, _ = st.columns([0.8, 3.4, 0.8])
         with col_main:
             st.subheader("🔐 CẤP BẢN QUYỀN & XUẤT FILE PDF")
-
-            with st.expander("ℹ️ Hướng dẫn quy trình & cơ chế bảo mật", expanded=False):
-                st.markdown("""
-                * **Nguồn tài liệu:** Đặt file `.pdf` gốc trong thư mục `OGSM/TAILIEU_BAN` trên OneDrive và bấm **Làm mới**.
-                * **Cơ chế bảo vệ:** Tự động chèn dòng bản quyền cá nhân ở chân mỗi trang, khóa sao chép/chỉnh sửa và đặt mật khẩu mở file.
-                * **Dán nhanh thông tin:** Dán nguyên tin nhắn của khách vào ô **Dán nhanh** để Gemini AI tự bóc tách Họ tên, SĐT và Email.
-                """)
 
             col_top1, col_top2 = st.columns([4, 1])
             with col_top1:
