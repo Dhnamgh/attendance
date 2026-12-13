@@ -1204,13 +1204,31 @@ def _get_vn_now():
     return datetime.now(timezone(timedelta(hours=7)))
 
 def _get_tailieuban_folder_info():
-    pdf_list = list_onedrive_pdfs("OGSM/TAILIEU_BAN")
-    if not pdf_list:
-        raise FileNotFoundError("Không tìm thấy file nào trong OGSM/TAILIEU_BAN.")
-    folder_id = pdf_list[0].get("parentReference", {}).get("id")
     token = _get_graph_token_tab6()
+    headers = {"Authorization": f"Bearer {token}"}
     base_url = _get_onedrive_base_url()
-    return folder_id, token, base_url
+
+    # 1. Tìm ID thư mục OGSM trong gốc OneDrive
+    res_root = requests.get(f"{base_url}/root/children", headers=headers, timeout=15)
+    res_root.raise_for_status()
+    ogsm_id = next(
+        (item["id"] for item in res_root.json().get("value", []) if item.get("name", "").strip().upper() == "OGSM"),
+        None
+    )
+    if not ogsm_id:
+        raise FileNotFoundError("Không tìm thấy thư mục OGSM trên OneDrive.")
+
+    # 2. Tìm ID thư mục TAILIEU_BAN bên trong OGSM
+    res_ogsm = requests.get(f"{base_url}/items/{ogsm_id}/children", headers=headers, timeout=15)
+    res_ogsm.raise_for_status()
+    tlb_id = next(
+        (item["id"] for item in res_ogsm.json().get("value", []) if item.get("name", "").strip().upper() == "TAILIEU_BAN"),
+        None
+    )
+    if not tlb_id:
+        raise FileNotFoundError("Không tìm thấy thư mục TAILIEU_BAN trong OGSM.")
+
+    return tlb_id, token, base_url
 
 def append_license_log_onedrive(doc_title, buyer_name, buyer_phone, buyer_email, action_type, folder_path="OGSM"):
     folder_id, token, base_url = _get_tailieuban_folder_info()
