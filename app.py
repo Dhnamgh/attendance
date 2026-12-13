@@ -1207,7 +1207,7 @@ def append_license_log_onedrive(doc_title, buyer_name, buyer_phone, buyer_email,
     token = _get_graph_token_tab6()
     headers = {"Authorization": f"Bearer {token}"}
     base_url = _get_onedrive_base_url()
-    file_url = f"{base_url}/root:/{folder_path}/log_cap_ban_quyen.csv:/content"
+    file_url = f"{base_url}/root:/OGSM/TAILIEU_BAN/log_cap_ban_quyen.csv:/content"
 
     existing_text = ""
     res_get = requests.get(file_url, headers=headers, timeout=15)
@@ -1244,7 +1244,7 @@ def read_license_logs_onedrive(folder_path="OGSM/TAILIEU_BAN"):
         token = _get_graph_token_tab6()
         headers = {"Authorization": f"Bearer {token}"}
         base_url = _get_onedrive_base_url()
-        file_url = f"{base_url}/root:/{folder_path}/log_cap_ban_quyen.csv:/content"
+        file_url = f"{base_url}/root:/OGSM/TAILIEU_BAN/log_cap_ban_quyen.csv:/content"
 
         res = requests.get(file_url, headers=headers, timeout=15)
         if res.status_code != 200:
