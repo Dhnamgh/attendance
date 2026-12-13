@@ -1028,29 +1028,31 @@ def _get_graph_token_tab6():
     return result["access_token"]
 
 def _get_onedrive_base_url():
-    # Chỉ lấy đúng email chủ tài khoản OneDrive từ Secrets, KHÔNG quét biến toàn cục globals()
+    # 1. Lấy đúng URL .../users/<tài_khoản_Microsoft>/drive đã khai báo sẵn ở đầu file app.py
+    for var_name, val in globals().items():
+        if isinstance(val, str) and "graph.microsoft.com/v1.0/users/" in val:
+            return val.split("/drive")[0] + "/drive"
+
+    # 2. Tìm trong Secrets các khóa dành riêng cho Microsoft 365 / Azure (ưu tiên đuôi onmicrosoft.com hoặc edu.vn)
     user_email = _find_secret_value([
-        "ONEDRIVE_USER_EMAIL", "USER_EMAIL", "TARGET_USER_EMAIL",
-        "ONEDRIVE_EMAIL", "MS_USER_EMAIL", "OWNER_EMAIL", "UPN", "USER_ID"
+        "ONEDRIVE_USER_EMAIL", "MS_USER_EMAIL", "TARGET_USER_EMAIL",
+        "AZURE_USER_EMAIL", "UPN", "USER_PRINCIPAL_NAME", "ONEDRIVE_OWNER"
     ])
     if not user_email:
         for sec_name, sec_val in st.secrets.items():
-            if sec_name.lower() in ["admin", "gemini", "gmail", "email"]:
-                continue
-            if isinstance(sec_val, str) and "@" in sec_val and "sender" not in sec_name.lower():
-                user_email = sec_val.strip()
-                break
             if hasattr(sec_val, "items"):
                 for k, v in sec_val.items():
-                    if isinstance(v, str) and "@" in v and "sender" not in k.lower():
+                    if isinstance(v, str) and "@" in v and ("onmicrosoft.com" in v.lower() or "ump.edu.vn" in v.lower()):
                         user_email = v.strip()
                         break
+            elif isinstance(sec_val, str) and "@" in sec_val and ("onmicrosoft.com" in sec_val.lower() or "ump.edu.vn" in sec_val.lower()):
+                user_email = sec_val.strip()
             if user_email:
                 break
 
     if user_email:
         return f"https://graph.microsoft.com/v1.0/users/{user_email}/drive"
-    raise RuntimeError("Không tìm thấy email tài khoản OneDrive trong Secrets.")
+    raise RuntimeError("Không tìm thấy tài khoản Microsoft 365 OneDrive trong cấu hình.")
 
 @st.cache_data(ttl=300, show_spinner=False)
 def list_onedrive_pdfs(folder_path="OGSM/TAILIEU_BAN"):
