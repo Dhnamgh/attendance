@@ -1179,7 +1179,7 @@ def send_pdf_via_email(to_email, buyer_name, doc_title, pdf_bytes, pdf_filename,
     body = (
         f"Chào {buyer_name},\n\n"
         f"Cảm ơn bạn đã đăng ký tài liệu: {doc_title}.\n"
-        f"Hệ thống gửi kèm bản PDF đã kích hoạt bản quyền cá nhân của bạn trong email này.\n\n"
+        f"Tác giả gửi kèm bản PDF đã kích hoạt bản quyền cá nhân của bạn trong email này.\n\n"
         f"- Mật khẩu mở file PDF: {password}\n"
         f"- Lưu ý: Tài liệu được gắn thông tin bản quyền cá nhân trên từng trang, vui lòng không chia sẻ công khai.\n\n"
         f"Trân trọng!"
