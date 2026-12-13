@@ -1028,23 +1028,14 @@ def _get_graph_token_tab6():
     return result["access_token"]
 
 def _get_onedrive_base_url():
-    # 1. Tìm trực tiếp trong các biến đã khai báo sẵn ở phần đầu file app.py
-    for var_name, val in globals().items():
-        if isinstance(val, str):
-            if "graph.microsoft.com/v1.0/users/" in val:
-                return val.split("/drive")[0] + "/drive"
-            if "@" in val and any(k in var_name.lower() for k in ["user", "email", "onedrive", "owner", "target"]):
-                if "sender" not in var_name.lower():
-                    return f"https://graph.microsoft.com/v1.0/users/{val.strip()}/drive"
-
-    # 2. Tìm trong toàn bộ các mục của Secrets (bỏ qua mục [admin] và SENDER_EMAIL)
+    # Chỉ lấy đúng email chủ tài khoản OneDrive từ Secrets, KHÔNG quét biến toàn cục globals()
     user_email = _find_secret_value([
         "ONEDRIVE_USER_EMAIL", "USER_EMAIL", "TARGET_USER_EMAIL",
         "ONEDRIVE_EMAIL", "MS_USER_EMAIL", "OWNER_EMAIL", "UPN", "USER_ID"
     ])
     if not user_email:
         for sec_name, sec_val in st.secrets.items():
-            if sec_name.lower() == "admin":
+            if sec_name.lower() in ["admin", "gemini", "gmail", "email"]:
                 continue
             if isinstance(sec_val, str) and "@" in sec_val and "sender" not in sec_name.lower():
                 user_email = sec_val.strip()
@@ -1059,7 +1050,7 @@ def _get_onedrive_base_url():
 
     if user_email:
         return f"https://graph.microsoft.com/v1.0/users/{user_email}/drive"
-    raise RuntimeError("Không tìm thấy email tài khoản OneDrive trong app.py hoặc Secrets.")
+    raise RuntimeError("Không tìm thấy email tài khoản OneDrive trong Secrets.")
 
 @st.cache_data(ttl=300, show_spinner=False)
 def list_onedrive_pdfs(folder_path="OGSM/TAILIEU_BAN"):
