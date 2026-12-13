@@ -1203,37 +1203,11 @@ def send_pdf_via_email(to_email, buyer_name, doc_title, pdf_bytes, pdf_filename,
 def _get_vn_now():
     return datetime.now(timezone(timedelta(hours=7)))
 
-def _get_tailieuban_endpoint():
+def append_license_log_onedrive(doc_title, buyer_name, buyer_phone, buyer_email, action_type, folder_path="OGSM/TAILIEU_BAN"):
     token = _get_graph_token_tab6()
     headers = {"Authorization": f"Bearer {token}"}
-
-    # Thử chuẩn tài khoản cá nhân (/me/drive) trước, sau đó thử _get_onedrive_base_url()
-    candidates = ["https://graph.microsoft.com/v1.0/me/drive", _get_onedrive_base_url()]
-    for base_url in candidates:
-        res_root = requests.get(f"{base_url}/root/children", headers=headers, timeout=15)
-        if res_root.status_code != 200:
-            continue
-        ogsm_id = next(
-            (item["id"] for item in res_root.json().get("value", []) if item.get("name", "").strip().upper() == "OGSM"),
-            None
-        )
-        if not ogsm_id:
-            continue
-        res_ogsm = requests.get(f"{base_url}/items/{ogsm_id}/children", headers=headers, timeout=15)
-        if res_ogsm.status_code != 200:
-            continue
-        tlb_id = next(
-            (item["id"] for item in res_ogsm.json().get("value", []) if item.get("name", "").strip().upper() == "TAILIEU_BAN"),
-            None
-        )
-        if tlb_id:
-            return f"{base_url}/items/{tlb_id}:/log_cap_ban_quyen.csv:/content", token
-
-    raise RuntimeError("Không kết nối được tới thư mục OGSM/TAILIEU_BAN trên OneDrive.")
-
-def append_license_log_onedrive(doc_title, buyer_name, buyer_phone, buyer_email, action_type, folder_path="OGSM"):
-    file_url, token = _get_tailieuban_endpoint()
-    headers = {"Authorization": f"Bearer {token}"}
+    base_url = _get_onedrive_base_url()
+    file_url = f"{base_url}/root:/{folder_path}/log_cap_ban_quyen.csv:/content"
 
     existing_text = ""
     res_get = requests.get(file_url, headers=headers, timeout=15)
@@ -1265,10 +1239,12 @@ def append_license_log_onedrive(doc_title, buyer_name, buyer_phone, buyer_email,
     res_put.raise_for_status()
 
 @st.cache_data(ttl=120, show_spinner=False)
-def read_license_logs_onedrive(folder_path="OGSM"):
+def read_license_logs_onedrive(folder_path="OGSM/TAILIEU_BAN"):
     try:
-        file_url, token = _get_tailieuban_endpoint()
+        token = _get_graph_token_tab6()
         headers = {"Authorization": f"Bearer {token}"}
+        base_url = _get_onedrive_base_url()
+        file_url = f"{base_url}/root:/{folder_path}/log_cap_ban_quyen.csv:/content"
 
         res = requests.get(file_url, headers=headers, timeout=15)
         if res.status_code != 200:
