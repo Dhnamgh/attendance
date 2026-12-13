@@ -2,7 +2,8 @@ import streamlit as st
 import pandas as pd
 import re
 import csv
-from datetime import datetime, timedelta, timezone
+import json
+from datetime import datetime, timezone, timedelta
 import math
 import io
 import time
@@ -1198,28 +1199,23 @@ def send_pdf_via_email(to_email, buyer_name, doc_title, pdf_bytes, pdf_filename,
         return True, "Đã gửi email thành công!"
     except Exception as e:
         return False, f"Lỗi gửi email: {e}"
-
 # ----------------- TAB 6: CẤP BẢN QUYỀN & XUẤT FILE PDF -----------------
-import csv
-import json
-from datetime import datetime, timezone, timedelta
-
 def _get_vn_now():
     return datetime.now(timezone(timedelta(hours=7)))
 
-def _get_folder_id_tab6(folder_path="OGSM"):
+def _get_tailieuban_folder_info():
+    pdf_list = list_onedrive_pdfs("OGSM/TAILIEU_BAN")
+    if not pdf_list:
+        raise FileNotFoundError("Không tìm thấy file nào trong OGSM/TAILIEU_BAN.")
+    folder_id = pdf_list[0].get("parentReference", {}).get("id")
     token = _get_graph_token_tab6()
-    headers = {"Authorization": f"Bearer {token}"}
     base_url = _get_onedrive_base_url()
-    res = requests.get(f"{base_url}/root:/{folder_path}", headers=headers, timeout=15)
-    res.raise_for_status()
-    return res.json()["id"], token, base_url
+    return folder_id, token, base_url
 
 def append_license_log_onedrive(doc_title, buyer_name, buyer_phone, buyer_email, action_type, folder_path="OGSM"):
-    log_filename = "log_cap_ban_quyen.csv"
-    folder_id, token, base_url = _get_folder_id_tab6(folder_path)
+    folder_id, token, base_url = _get_tailieuban_folder_info()
     headers = {"Authorization": f"Bearer {token}"}
-    file_url = f"{base_url}/items/{folder_id}:/{log_filename}:/content"
+    file_url = f"{base_url}/items/{folder_id}:/log_cap_ban_quyen.csv:/content"
 
     existing_text = ""
     res_get = requests.get(file_url, headers=headers, timeout=15)
@@ -1253,10 +1249,9 @@ def append_license_log_onedrive(doc_title, buyer_name, buyer_phone, buyer_email,
 @st.cache_data(ttl=120, show_spinner=False)
 def read_license_logs_onedrive(folder_path="OGSM"):
     try:
-        log_filename = "log_cap_ban_quyen.csv"
-        folder_id, token, base_url = _get_folder_id_tab6(folder_path)
+        folder_id, token, base_url = _get_tailieuban_folder_info()
         headers = {"Authorization": f"Bearer {token}"}
-        file_url = f"{base_url}/items/{folder_id}:/{log_filename}:/content"
+        file_url = f"{base_url}/items/{folder_id}:/log_cap_ban_quyen.csv:/content"
 
         res = requests.get(file_url, headers=headers, timeout=15)
         if res.status_code != 200:
