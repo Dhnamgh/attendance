@@ -1385,7 +1385,7 @@ with tabs[5]:
     if not st.session_state["tab6_unlocked"]:
         _, col_center, _ = st.columns([1.3, 2, 1.3])
         with col_center:
-            st.subheader("🔐 CẤP BẢN QUYỀN EBOOK")
+            st.markdown("##### 🔐 CẤP BẢN QUYỀN EBOOK")
             if not expected_admin_pwd:
                 st.error("Chưa tìm thấy khóa ADMIN_PASSWORD trong mục Secrets của Streamlit Cloud.")
             else:
