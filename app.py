@@ -324,7 +324,8 @@ def generate_qr_image(url_text):
     img.save(buf, format="PNG")
     return buf.getvalue()
 # ================= 3. ĐỊNH NGHĨA 6 TABS =================
-tabs = st.tabs(["Điểm danh", "Báo nghỉ phép", "Xem điểm", "Dashboard", "Create QR code", "Bảo mật PDF"])
+_t_pdf, _t_dd, _t_np, _t_xd, _t_db, _t_qr = st.tabs(["Bảo mật PDF", "Điểm danh", "Báo nghỉ phép", "Xem điểm", "Dashboard", "Create QR code"])
+tabs = [_t_dd, _t_np, _t_xd, _t_db, _t_qr, _t_pdf]
 
 if "early_leave_pending" not in st.session_state:
     st.session_state["early_leave_pending"] = False
