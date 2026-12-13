@@ -3,6 +3,7 @@ import pandas as pd
 import re
 import csv
 import json
+import base64
 from datetime import datetime, timezone, timedelta
 import math
 import io
@@ -1283,11 +1284,13 @@ def read_license_logs_onedrive(folder_path="OGSM/TAILIEU_BAN"):
     except Exception:
         return []
 
-def _parse_buyer_text(raw_text):
-    if not raw_text or not raw_text.strip():
+def _parse_buyer_text(raw_text="", image_bytes=None, mime_type="image/png"):
+    has_text = bool(raw_text and raw_text.strip())
+    has_img = bool(image_bytes)
+    if not has_text and not has_img:
         return "", "", ""
 
-    text = raw_text.strip()
+    text = raw_text.strip() if has_text else ""
     ai_err_msg = ""
 
     # 1. Lấy khóa Gemini API từ Secrets
@@ -1302,14 +1305,24 @@ def _parse_buyer_text(raw_text):
         ai_err_msg = "Chưa tìm thấy khóa API Gemini trong Secrets."
     else:
         prompt = (
-            "Trích xuất thông tin người nhận tài liệu từ tin nhắn sau và CHỈ trả về JSON đúng 3 khóa "
+            "Trích xuất thông tin người nhận tài liệu từ tin nhắn văn bản và/hoặc hình ảnh đính kèm, CHỈ trả về JSON đúng 3 khóa "
             '{"name": "", "phone": "", "email": ""}.\n'
             "Quy tắc:\n"
             "- name: Họ và tên đầy đủ của người nhận (viết hoa chữ cái đầu mỗi từ, bỏ danh xưng BS/ThS/TS/anh/chị/em, bỏ toàn bộ lời chào, câu đùa hay địa chỉ). Nếu không có tên, để rỗng.\n"
             "- phone: Số điện thoại Việt Nam chuẩn dạng 0xxxxxxxxx (bỏ dấu chấm/cách/gạch ngang, đổi +84 thành 0).\n"
-            "- email: Địa chỉ email hợp lệ (nếu có).\n\n"
-            f"Tin nhắn khách hàng:\n{text}"
+            "- email: Địa chỉ email hợp lệ (nếu khách gõ nhầm dấu chấm thay @ như abc.gmail.com thì tự sửa thành abc@gmail.com).\n"
         )
+        if text:
+            prompt += f"\nTin nhắn khách hàng:\n{text}"
+
+        parts = [{"text": prompt}]
+        if has_img:
+            parts.append({
+                "inline_data": {
+                    "mime_type": mime_type or "image/png",
+                    "data": base64.b64encode(image_bytes).decode("utf-8"),
+                }
+            })
 
         urls = [
             f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key={gemini_key}",
@@ -1322,10 +1335,10 @@ def _parse_buyer_text(raw_text):
                 res = requests.post(
                     url,
                     json={
-                        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                        "contents": [{"role": "user", "parts": parts}],
                         "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"}
                     },
-                    timeout=10,
+                    timeout=15,
                 )
                 if res.status_code == 200:
                     data = json.loads(res.json()["candidates"][0]["content"]["parts"][0]["text"])
@@ -1343,7 +1356,10 @@ def _parse_buyer_text(raw_text):
 
     st.session_state["tab6_ai_status"] = f"⚠️ Đang dùng chế độ dự phòng ({ai_err_msg})"
 
-    # 2. Dự phòng tối giản (chỉ tách SĐT và Email, tuyệt đối không đoán mò tên)
+    # 2. Dự phòng tối giản (chỉ áp dụng khi có văn bản text)
+    if not text:
+        return "", "", ""
+
     email_match = re.search(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
     email = email_match.group(0).strip() if email_match else ""
 
@@ -1413,20 +1429,45 @@ with tabs[5]:
                     return
                 st.session_state["tab6_last_parsed_raw"] = raw
 
-                p_name, p_phone, p_email = _parse_buyer_text(raw)
+                p_name, p_phone, p_email = _parse_buyer_text(raw_text=raw)
                 st.session_state["tab6_buyer_name"] = p_name
                 if p_phone:
                     st.session_state["tab6_buyer_phone"] = p_phone
                 if p_email:
                     st.session_state["tab6_buyer_email"] = p_email
 
-            st.text_area(
-                "⚡ Dán nhanh tin nhắn khách hàng (tự động tách Họ tên, SĐT, Email):",
-                key="tab6_quick_paste",
-                height=78,
-                placeholder="Dán nguyên đoạn tin nhắn của khách vào đây rồi nhấn Ctrl+Enter hoặc chạm ra ngoài...",
-                on_change=_on_quick_paste_change,
-            )
+            col_inp_txt, col_inp_img = st.columns([1.35, 1])
+            with col_inp_txt:
+                st.text_area(
+                    "⚡ Dán nhanh tin nhắn khách hàng:",
+                    key="tab6_quick_paste",
+                    height=88,
+                    placeholder="Dán nguyên đoạn tin nhắn vào đây rồi nhấn Ctrl+Enter hoặc chạm ra ngoài...",
+                    on_change=_on_quick_paste_change,
+                )
+            with col_inp_img:
+                uploaded_buyer_img = st.file_uploader(
+                    "📷 Hoặc tải ảnh chụp thông tin:",
+                    type=["png", "jpg", "jpeg", "webp"],
+                    key="tab6_buyer_img_uploader",
+                )
+
+            if uploaded_buyer_img is not None:
+                img_sig = f"{uploaded_buyer_img.name}_{uploaded_buyer_img.size}"
+                if st.session_state.get("tab6_last_parsed_img") != img_sig:
+                    with st.spinner("Đang đọc thông tin từ ảnh..."):
+                        p_name, p_phone, p_email = _parse_buyer_text(
+                            image_bytes=uploaded_buyer_img.getvalue(),
+                            mime_type=uploaded_buyer_img.type,
+                        )
+                        st.session_state["tab6_buyer_name"] = p_name
+                        if p_phone:
+                            st.session_state["tab6_buyer_phone"] = p_phone
+                        if p_email:
+                            st.session_state["tab6_buyer_email"] = p_email
+                        st.session_state["tab6_last_parsed_img"] = img_sig
+                        st.rerun()
+
             if st.session_state.get("tab6_ai_status"):
                 st.caption(st.session_state["tab6_ai_status"])
 
