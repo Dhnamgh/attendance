@@ -1540,3 +1540,14 @@ with tabs[5]:
 
                     with st.expander("Xem chi tiết từng lượt cấp bản quyền"):
                         st.dataframe(list(reversed(filtered_logs)), use_container_width=True, hide_index=True)
+                    buffer = io.BytesIO()
+                    with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
+                        pd.DataFrame(list(reversed(filtered_logs))).to_excel(writer, sheet_name='Chi_tiet', index=False)
+                        pd.DataFrame(summary_rows).to_excel(writer, sheet_name='Tong_hop_thang', index=False)
+            
+                    st.download_button(
+                        label="XUẤT BÁO CÁO EXCEL (.XLSX)",
+                        data=buffer.getvalue(),
+                        file_name=f"Bao_Cao_Ban_Quyen_{_get_vn_now().strftime('%Y%m%d_%H%M')}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    )
