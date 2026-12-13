@@ -1207,12 +1207,21 @@ def append_license_log_onedrive(doc_title, buyer_name, buyer_phone, buyer_email,
     token = _get_graph_token_tab6()
     headers = {"Authorization": f"Bearer {token}"}
     base_url = _get_onedrive_base_url()
-    file_url = f"{base_url}/root:/OGSM/TAILIEU_BAN/log_cap_ban_quyen.csv:/content"
+    log_filename = "log_cap_ban_quyen.csv"
 
+    # Gọi đúng endpoint /children đang chạy thành công ở list_onedrive_pdfs
+    res_list = requests.get(f"{base_url}/root:/OGSM/TAILIEU_BAN:/children", headers=headers, timeout=15)
+    res_list.raise_for_status()
+    items = res_list.json().get("value", [])
+
+    log_item = next((it for it in items if it.get("name", "").lower() == log_filename), None)
     existing_text = ""
-    res_get = requests.get(file_url, headers=headers, timeout=15)
-    if res_get.status_code == 200:
-        existing_text = res_get.content.decode("utf-8-sig")
+
+    if log_item:
+        # File đã tồn tại -> tải nội dung cũ bằng item id
+        res_get = requests.get(f"{base_url}/items/{log_item['id']}/content", headers=headers, timeout=15)
+        if res_get.status_code == 200:
+            existing_text = res_get.content.decode("utf-8-sig")
 
     now_vn = _get_vn_now()
     out_buf = io.StringIO()
@@ -1235,7 +1244,15 @@ def append_license_log_onedrive(doc_title, buyer_name, buyer_phone, buyer_email,
         "Authorization": f"Bearer {token}",
         "Content-Type": "text/csv; charset=utf-8"
     }
-    res_put = requests.put(file_url, headers=put_headers, data=new_content.encode("utf-8-sig"), timeout=15)
+
+    if log_item:
+        put_url = f"{base_url}/items/{log_item['id']}/content"
+    else:
+        # Lấy folder_id của TAILIEU_BAN trực tiếp từ parentReference của các file con bên trong
+        folder_id = items[0]["parentReference"]["id"]
+        put_url = f"{base_url}/items/{folder_id}:/{log_filename}:/content"
+
+    res_put = requests.put(put_url, headers=put_headers, data=new_content.encode("utf-8-sig"), timeout=15)
     res_put.raise_for_status()
 
 @st.cache_data(ttl=120, show_spinner=False)
@@ -1244,11 +1261,27 @@ def read_license_logs_onedrive(folder_path="OGSM/TAILIEU_BAN"):
         token = _get_graph_token_tab6()
         headers = {"Authorization": f"Bearer {token}"}
         base_url = _get_onedrive_base_url()
-        file_url = f"{base_url}/root:/OGSM/TAILIEU_BAN/log_cap_ban_quyen.csv:/content"
 
-        res = requests.get(file_url, headers=headers, timeout=15)
+        res_list = requests.get(f"{base_url}/root:/OGSM/TAILIEU_BAN:/children", headers=headers, timeout=15)
+        if res_list.status_code != 200:
+            return []
+
+        log_item = next(
+            (it for it in res_list.json().get("value", []) if it.get("name", "").lower() == "log_cap_ban_quyen.csv"),
+            None
+        )
+        if not log_item:
+            return []
+
+        res = requests.get(f"{base_url}/items/{log_item['id']}/content", headers=headers, timeout=15)
         if res.status_code != 200:
             return []
+
+        text = res.content.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(text))
+        return list(reader)
+    except Exception:
+        return []
 
         text = res.content.decode("utf-8-sig")
         reader = csv.DictReader(io.StringIO(text))
