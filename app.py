@@ -1534,7 +1534,8 @@ with tabs[5]:
 
             if st.session_state.get("ready_pdf_bytes"):
                 st.markdown("---")
-                st.success(f"Đã đóng dấu bản quyền cho: **{st.session_state['ready_pdf_buyer']}**")
+                doc_name = st.session_state["ready_pdf_name"].removeprefix("BanQuyen_")
+                st.success(f"Đã đóng dấu bản quyền tài liệu **{doc_name}** cho: **{st.session_state['ready_pdf_buyer']}**")
                 st.download_button(
                     label="⬇️ TẢI FILE PDF ĐÃ ĐÓNG DẤU",
                     data=st.session_state["ready_pdf_bytes"],
